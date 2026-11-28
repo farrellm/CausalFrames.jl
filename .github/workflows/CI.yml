@@ -43,12 +43,11 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
+      # julia-buildpkg already skips auto-precompilation (its `precompile`
+      # input defaults to 'no' and sets JULIA_PKG_PRECOMPILE_AUTO itself),
+      # which matters since julia-runtest's --check-bounds=yes would
+      # invalidate pkgimages built under default flags.
       - uses: julia-actions/julia-buildpkg@v1
-        env:
-          # julia-runtest runs under --check-bounds=yes --depwarn=yes (and
-          # --code-coverage=user on '1'), which invalidates pkgimages built
-          # under default flags, so skip precompiling twice.
-          JULIA_PKG_PRECOMPILE_AUTO: '0'
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: ${{ matrix.version == '1' }}

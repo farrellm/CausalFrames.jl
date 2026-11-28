@@ -510,8 +510,8 @@ design rationale and performance constraints behind each module.
   key column widens),
   which also holds a reused `SortedBuffer{K,S}` (sorting `Pair{K,Int}` indices
   against a parallel value vector so `Base.sort!` compiles once per key type
-  `K` instead of per `(K, S)`, also used by `summarizewindows` and
-  `sortedgroups`) and the pool of retired state
+  `K` instead of per `(K, S)`, also used by `summarizewindows`; `lastrow`'s `sortedgroups` sorts its
+  `KeyDict{K,Int}` directly) and the pool of retired state
   tuples that `closecycle!` retires into and `groupstates!` zeroes back out
   of: the keyed cycle fold closes a table per timestamp, and rebuilding it per
   cycle would be the package's heaviest allocation site. A declared `keyset`

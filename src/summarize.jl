@@ -22,7 +22,7 @@ tokeycolumns(k::AbstractString) = Symbol[Symbol(k)]
 function tokeycolumns(@nospecialize(ks))
     out = Symbol[]
     for k in ks
-        push!(out, Symbol(k))
+        push!(out, k)  # converts, as `collect(Symbol, ks)` did: no coercion
     end
     return out
 end
@@ -597,29 +597,10 @@ end
 end
 @inline groupisless(a::Pair, b::Pair) = keyisless(first(a), first(b))
 
-# For `lastrow`'s once-per-run flush, over a bare KeyDict; `summarize`'s flush
-# (`sortedrows`) and the per-cycle drain reuse the table's `sortinto!` buffer.
-# Non-`Int` value dicts sort `Pair{K,Int}` indices so `Base.sort!` compiles once
-# per key type `K` rather than per `(K, V)`.
+# For `lastrow`'s once-per-run flush, over a bare `KeyDict{K,Int}`;
+# `summarize`'s flush (`sortedrows`) and the per-cycle drain reuse the table's
+# `sortinto!` buffer.
 sortedgroups(d::AbstractDict{K,Int}) where {K} = sort!(collect(d); lt = groupisless)
-function sortedgroups(d::AbstractDict{K,V}) where {K,V}
-    n = length(d)
-    keys = Vector{Pair{K,Int}}(undef, n)
-    vals = Vector{V}(undef, n)
-    i = 0
-    @inbounds for (k, v) in d
-        i += 1
-        keys[i] = k => i
-        vals[i] = v
-    end
-    sort!(keys; lt = groupisless)
-    out = Vector{Pair{K,V}}(undef, n)
-    @inbounds for j in 1:n
-        k, idx = keys[j]
-        out[j] = k => vals[idx]
-    end
-    return out
-end
 
 # The row types the kernels emit, by inference: calling `value` on an unfolded
 # state won't do, since Min/Max/First/Last leave their value undefined.
