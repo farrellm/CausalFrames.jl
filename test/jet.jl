@@ -33,6 +33,9 @@ using JET
     untypes = map(eltype, unt)
     ugroups = CausalFrames.newgroups(unames, states, untypes)
     JET.@test_opt CausalFrames.sortinto!(ugroups.scratch, ugroups.table)
+    # `lastrow`'s flush sorts its `KeyDict{K,Int}` slot index directly.
+    JET.@test_opt CausalFrames.sortedgroups(
+        CausalFrames.KeyDict{keytype(ugroups.table),Int}())
     JET.@test_opt CausalFrames.foldgroups!(ugroups, states, unt, unames)
 
     JET.@test_opt CausalFrames.foldgroups!(states, states, nt, Val(()))

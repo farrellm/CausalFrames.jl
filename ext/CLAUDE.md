@@ -132,7 +132,8 @@ error — a wrong answer is unacceptable, a slower one is fine:
   paths, because a weak dependency is not loadable at precompile time — one of
   the two documented exceptions to the root CLAUDE.md rule that a new operator
   adds a workload path (the MLJ operators, below, are the other)
-- `test/runtests.jl` loads both packages, so `backend = :duckdb`/`:parquet2`
+- `test/runtests.jl` loads both packages for its `core` group (where
+  `parquet.jl` and `models.jl` run), so `backend = :duckdb`/`:parquet2`
   covers all four read/write combinations in one process. The cases that
   depend on a backend being *absent* — no backend loaded, exactly one loaded —
   have to run in subprocesses, via `insubprocess` in `test/fixtures.jl`

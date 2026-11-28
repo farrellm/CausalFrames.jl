@@ -50,7 +50,7 @@ const TEST_GROUPS = (
 )
 
 const GROUP_MAP = Dict(TEST_GROUPS)
-const SELECTED_GROUPS = isempty(ARGS) ? collect(first.(TEST_GROUPS)) : ARGS
+const SELECTED_GROUPS = isempty(ARGS) ? collect(first.(TEST_GROUPS)) : unique(ARGS)
 for g in SELECTED_GROUPS
     haskey(GROUP_MAP, g) || throw(
         ArgumentError(
