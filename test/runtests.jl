@@ -12,7 +12,8 @@ include("fixtures.jl")
 # while a plain `Pkg.test()` (empty ARGS) runs every file. Optional test
 # dependencies (Aqua, DuckDB, Parquet2, MLJModelInterface, JET) load only for
 # the `core` group that exercises them; `models.jl` precedes `jet.jl` because
-# `jet.jl` reuses its `ToyOLS` fixture.
+# `jet.jl` reuses its `ToyOLS` fixture. Adding or removing a group also changes
+# the CI matrix's `group` axis and `codecov.yml`'s `after_n_builds` counts.
 const TEST_GROUPS = (
     "core" => [
         "context.jl",

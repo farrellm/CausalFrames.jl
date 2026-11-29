@@ -64,7 +64,8 @@ export list, semantics), `src/precompile.jl` (a workload path — the parquet an
 MLJ operators are the only exceptions, see `ext/CLAUDE.md`), `test/runtests.jl`
 (the new test file in a `TEST_GROUPS` entry — `core` if it needs an optional
 test dependency, else whichever group keeps the shards balanced; a new group
-also needs adding to the CI matrix), and the matching `README.md` operator
+also needs adding to the CI matrix and to both `after_n_builds` counts in
+`codecov.yml`), and the matching `README.md` operator
 table, the name linking to that header — then the docs build regenerates
 `skills/causalframes/`, which is committed alongside.
 
