@@ -990,31 +990,16 @@ function rowdataframe(@nospecialize(row::NamedTuple))
 end
 
 # The grid of empty values for no data: a row per time per declared key, the
-# empty key for a keyless grid. Built column-wise so no row-type unzip compiles.
+# empty key for a keyless grid.
 function emptygrid(@nospecialize(times), @nospecialize(keys),
     @nospecialize(e::NamedTuple))
-    nt = length(times)
-    nk = length(keys)
-    n = nt * nk
-    n == 0 && return nothing
-    K = eltype(keys)
-    kn = fieldnames(K)
-    en = fieldnames(typeof(e))
-    names = Symbol[:time; kn...; en...]
-    cols = AbstractVector[repeat(times; inner = nk)]
-    for j in eachindex(kn)
-        T = fieldtype(K, j)
-        col = Vector{T}(undef, n)
-        idx = 0
-        for _ in 1:nt, k in keys
-            @inbounds col[idx+=1] = getfield(k, j)
-        end
-        push!(cols, col)
+    RT = gridrowtype(eltype(times), eltype(keys), typeof(e))
+    rows = Vector{RT}(undef, length(times) * length(keys))
+    i = 0
+    for t in times, k in keys
+        @inbounds rows[i+=1] = convert(RT, gridrow(t, k, e))
     end
-    for j in eachindex(en)
-        push!(cols, fill(getfield(e, j), n))
-    end
-    return DataFrame(cols, names; copycols = false)
+    return rowsframe(rows)
 end
 
 """

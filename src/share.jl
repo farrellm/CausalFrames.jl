@@ -58,9 +58,9 @@ end
 # context each input is read over, a single `Context` for all of them. Its own
 # `startfree`/`stopfree` say whether the operator keeps its inputs' freedom;
 # the node's are those and-ed with every input's.
-function pipenode(@nospecialize(run), @nospecialize(inputs);
-    @nospecialize(contexts = identity), startfree::Bool = true,
-    stopfree::Bool = true, sharing::Union{Nothing,Bool} = nothing)
+function pipenode(@nospecialize(run), @nospecialize(inputs); contexts = identity,
+    startfree::Bool = true, stopfree::Bool = true,
+    sharing::Union{Nothing,Bool} = nothing)
     ins = CausalPipeline[]
     for p in inputs
         p = p::CausalPipeline
@@ -74,8 +74,8 @@ end
 # A unary transform's shell: `run(upstream, ctx)` builds its chunks from the
 # input's, read over `contexts(ctx)`. Written as a do block, so a transform
 # reads `pipetransform() do upstream, ctx … end`.
-pipetransform(@nospecialize(run); @nospecialize(contexts = identity),
-    startfree::Bool = true, stopfree::Bool = true) =
+pipetransform(@nospecialize(run); contexts = identity, startfree::Bool = true,
+    stopfree::Bool = true) =
     UnaryTransform(UnaryRun(run), contexts, startfree, stopfree)
 
 # The transform `pipetransform` returns, and its node's run function.

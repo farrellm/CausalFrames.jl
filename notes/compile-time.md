@@ -714,3 +714,51 @@ on the concrete config). Fixes over PR: geomean 0.999 with identical
 allocation counts on every benchmark; the `rolling/mixed-keyed-*` cases
 that read ~1.07 re-ran at 0.995–1.03 over 6 rounds. The parametric
 `JoinConfig`'s annotations do work and stay.
+
+## PR #156 verified change by change (2026-11-28)
+
+PR #156 (key-only sort buffer, lead-in guard, setup erasure, single-row
+flushes, `@generated promotefields`) reported its savings as one figure. Each
+change was undone on its own from the PR head (leave-one-out) and the suite
+timed with `timed_runtests.jl` (Julia 1.13.4, 4 threads, `--depwarn=yes`),
+every variant on master's tests (less one JET line calling the narrowed
+`sortedgroups`), so test edits weren't credited to source. All 8,114
+assertions passed on every variant.
+
+Noise: four runs of the PR head read 522.3–526.6 s, but two identical
+variants differed by 10 s in `rolling.jl` alone, so the small cases were
+settled with three alternating single-file runs, the first side swapped
+each round.
+
+Master 637.7 s, the PR ~525 s (−17%). Seconds that come back with each change
+undone:
+
+| Change | Undone | Verdict |
+|---|---|---|
+| `SortedBuffer` (sort `Pair{K,Int}` against a value vector) | +24.7 (`windows.jl` +14.6) | kept |
+| `hasleadin` guard before `leadinsegment!` | +16.2 (`rolling.jl`) | kept |
+| `@nospecialize` on rolling/tiers rebuild helpers | +12.0 | kept |
+| `CausalPipeline`/`SourceRun`/`UnaryRun` run parameter erased | +10.8 | kept |
+| `@nospecialize` config inner constructors | +8.9 | kept |
+| `rowdataframe` for the single-row flushes | +8.8 (`summarizers.jl` +5) | kept |
+| map/ntuple → loops, rolling per-chunk helpers | +8.0 | kept |
+| map/ntuple → loops, summarize and tiers setup | +6.5 | kept |
+| `@nospecialize` on the operator constructors | +5.5 | kept |
+| `@nospecialize` in `table.jl` | +4.7 | kept |
+| `TableProducer`'s table parameter erased | `table.jl` +1.8, both series | kept |
+| `@generated promotefields` | `rolling.jl` 160.5 → 162.1, alternating | kept |
+| `test/windows.jl`'s oracle via `rowdataframe` | `windows.jl` 70.9 → 75.0, alternating | kept |
+| column-wise `emptygrid` | `windows.jl` 74.8/74.7, `intervalize.jl` 8.9/8.9 | reverted |
+| `@nospecialize(contexts)` on `pipenode`/`pipetransform` | `sharing.jl` 19.4/19.4, suite −1.5 | reverted |
+| `noflush` for `chunkmap`'s default flush | `sharing.jl` 19.4/19.3, suite −2.5 | reverted |
+
+`noflush` could not help: a default `() -> nothing` is one closure type,
+defined once. The no-data grid is reached only by a dense transform that saw
+no rows, too rare in the tests to matter.
+
+Runtime, `SortedBuffer` only (the one change on a per-tick path): the PR
+against the PR without it, 27 benchmarks of `summarize`, `windows`,
+`intervalize` and `lastrow` plus `rowwise/filterrows`, two worktrees with
+identically built environments, `-t1`, 4 rounds with the first side swapped,
+minimums: geomean 0.995; `windows/tracking-keyed` 0.958 (faster, ranges
+apart); `intervalize/keyed` 249 fewer allocations.

@@ -62,9 +62,9 @@ design rationale and performance constraints behind each module.
   per-operator table is in DESIGN.md's "Shared runs"; a wrong `true` is a
   silent wrong answer, so every flag is covered by `test/sharing.jl`'s
   property test. The builders (`pipesource`, `pipenode`, `pipetransform`) take
-  `run`, `inputs` and `contexts` `@nospecialize`, and `CausalPipeline` itself is
-  non-parametric so operators, `|>`, the planner and `load`/`scan`/`stream`
-  compile once across every pipeline graph
+  `run` and `inputs` `@nospecialize` (`contexts` too measured no saving), and
+  `CausalPipeline` itself is non-parametric so operators, `|>`, the planner
+  and `load`/`scan`/`stream` compile once across every pipeline graph
 - `src/compaction.jl` — `compactdead!`, the one dead-prefix rule for every
   FIFO that pops by advancing a head (the window transforms' row buffer, the
   monoid queues' rows, the windowed extremes' deque, `WindowValues`,
@@ -458,9 +458,9 @@ design rationale and performance constraints behind each module.
   once where `DataFrame(rows)` compiles Tables.jl's path per row type (and is
   faster). Single-row flushes (`summarizeflush`, `lastrowflush!`) use
   `rowdataframe`, which builds one-element typed columns via `typedone` without
-  compiling `unzipcolumns` per row type, and `emptygrid` builds its no-data
-  grid column-wise for the same reason. `promotefields` is `@generated` so it
-  folds to a constant type without compiling a `Base.ntuple` closure per
+  compiling `unzipcolumns` per row type (a column-wise `emptygrid` measured no
+  compile saving: the no-data grid is rare). `promotefields` is `@generated`
+  so it folds to a constant type without compiling a `Base.ntuple` closure per
   `(VT, E)` pair. `prototypes` expands dependencies topologically and
   returns the requested output names, which ride through the kernels in a
   `Val` to project hidden dependencies out of the output, plus the row terms
