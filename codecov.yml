@@ -1,0 +1,15 @@
+# CI uploads one coverage report per test shard (the `group` matrix axis on
+# Julia `1`). Wait for all four before posting statuses, so a partial merge
+# never reports. Each shard also marks a few lines executable that a single
+# process didn't, which nudges the merged project figure down by a point or
+# two without any test change, hence the project threshold.
+codecov:
+  notify:
+    after_n_builds: 4
+comment:
+  after_n_builds: 4
+coverage:
+  status:
+    project:
+      default:
+        threshold: 2%

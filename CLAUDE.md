@@ -11,7 +11,12 @@ with any API or semantics change.**
 - Run tests: `julia --project -e 'using Pkg; Pkg.test()'` (includes Aqua
   and, on released Julia versions, targeted JET checks in `test/jet.jl`).
   Test files aren't standalone — they rely on `runtests.jl`'s imports and
-  `test/fixtures.jl`, so `julia --project test/rolling.jl` won't run
+  `test/fixtures.jl`, so `julia --project test/rolling.jl` won't run.
+  Run one shard with `Pkg.test(test_args = ["rolling"])`; the groups
+  (`core`, `rolling`, `windows`, `summarizers`) are `TEST_GROUPS` in
+  `test/runtests.jl`, and CI runs each as its own matrix job. Only `core`
+  loads Aqua, JET, DuckDB, Parquet2 and MLJModelInterface, so a file using
+  them belongs there
 - Build docs: `julia --project=docs docs/make.jl` (one-time setup:
   `julia --project=docs -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'`).
   Documenter runs strict — an unregistered docstring fails the docs CI job.
@@ -57,8 +62,11 @@ and performance constraints), its category page under `docs/src/api/` (its own
 the docs job), a link in `docs/src/api/index.md`, `DESIGN.md` (module table,
 export list, semantics), `src/precompile.jl` (a workload path — the parquet and
 MLJ operators are the only exceptions, see `ext/CLAUDE.md`), `test/runtests.jl`
-(include the new test file), and the matching `README.md` operator table, the
-name linking to that header — then the docs build regenerates
+(the new test file in a `TEST_GROUPS` entry — `core` if it needs an optional
+test dependency, else whichever group keeps the shards balanced; a new group
+also needs adding to the CI matrix and to both `after_n_builds` counts in
+`codecov.yml`), and the matching `README.md` operator
+table, the name linking to that header — then the docs build regenerates
 `skills/causalframes/`, which is committed alongside.
 
 A new summarizer instead touches its family's file under `src/summarizers/`

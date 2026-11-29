@@ -65,8 +65,9 @@ Public access:
 A lazy description of how to produce data: conceptually a function
 `Context -> single-pass lazy iterator of DataFrame chunks`, time non-decreasing
 within and across chunks and no chunk empty. Concretely it is a node of a DAG:
-its run function (`(ctx, inputs) -> iterator`, its type a parameter,
-`CausalPipeline{F}`, never an abstract `Function` field), the pipelines it
+its run function (`(ctx, inputs) -> iterator`, stored type-erased so a
+node's type never depends on its operator or nests its inputs' types: one
+concrete `CausalPipeline` type, compiled once), the pipelines it
 reads, the context it reads each one over, and two flags saying whether its
 rows depend on where the context starts or stops. Evaluation plans the whole
 DAG first, so one upstream read by several operators runs once for all of
@@ -3209,7 +3210,7 @@ hand-off argument, `abandon!` is the cancellation hook, and pulling order
 | `src/frame.jl` | `CausalFrame{T}`, invariants, Tables.jl interface |
 | `src/chunks.jl` | internal chunk-iterator machinery (`ChunkSource`, `chunkmap`, `PullCursor`) and the clock cursor (`IntervalCursor`, `pullpast!`) that `intervalize` and `summarizewindows` pull boundaries with |
 | `src/compaction.jl` | `compactdead!`, the dead-prefix rule every head-advancing FIFO buffer shares |
-| `src/share.jl` | the `CausalPipeline{F}` node and its builders (`pipesource`, `pipenode`, `pipetransform`), `sharing`, the planner (`planrun`: requests, run instances) and the n-sided `ChunkTee` that shares a run, with `abandon!` |
+| `src/share.jl` | the `CausalPipeline` node and its builders (`pipesource`, `pipenode`, `pipetransform`), `sharing`, the planner (`planrun`: requests, run instances) and the n-sided `ChunkTee` that shares a run, with `abandon!` |
 | `src/pipeline.jl` | `CausalPipeline`'s public constructor, `load`, `stream`, `scan` |
 | `src/sources.jl` | the stateless sources: `emptyframe`, the n-ary `concatenate`, `clock` |
 | `src/sourceclip.jl` | `SourceClip` and `clipchunk!`/`gatherchunk!`, the clip every file source shares (rename, `:time` resolution, order checks, window clip) |
