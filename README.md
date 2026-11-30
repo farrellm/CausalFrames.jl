@@ -274,7 +274,7 @@ the permissive [`settime`](https://farrellm.github.io/CausalFrames.jl/dev/api/ro
 from `Acausal`, mirrors `settime`.
 
 The [Recipes](https://farrellm.github.io/CausalFrames.jl/dev/recipes/) page covers ranking within a group, reference-table
-joins, and fitting a model once to apply later. See [DESIGN.md](DESIGN.md) for
+joins, regressing on the row number, and fitting a model once to apply later. See [DESIGN.md](DESIGN.md) for
 the full design.
 
 Coding agents can learn the package from the

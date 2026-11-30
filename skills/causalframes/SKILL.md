@@ -308,7 +308,7 @@ the permissive [`settime`](references/rows.md#Acausal.settime), not exported eve
 from `Acausal`, mirrors `settime`.
 
 The [Recipes](references/recipes.md) page covers ranking within a group, reference-table
-joins, and fitting a model once to apply later. See [DESIGN.md](https://github.com/farrellm/CausalFrames.jl/blob/master/DESIGN.md) for
+joins, regressing on the row number, and fitting a model once to apply later. See [DESIGN.md](https://github.com/farrellm/CausalFrames.jl/blob/master/DESIGN.md) for
 the full design.
 
 Coding agents can learn the package from the
