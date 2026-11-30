@@ -2147,6 +2147,19 @@ to be refolded once the first exceeds `2^10` times the second, as the sums do.
 That costs the windowed state about 7% (`Bars(100)`, 55 against 59 ns/row) and
 the ordinary one nothing.
 
+The sums are unshifted, so the centred cross term of a fit on the row number,
+`Σk·(y − ȳ) = S₂ − S₁·(n − 1)/2`, cancels when the spread is small against the
+level: each read-back value is rounded at the level's scale (issue #157,
+relative error 3e-6 for a spread of `1e-5` at `100`). A shifted form, folding
+`Σk·(y − K)` and `Σ(y − K)` and recentring as `CoMoment` does, was proposed
+and not built: the row number is a column away (a running `Count`), and
+`Covariance`, `Correlation` and `LinearRegression` on it already fold the same
+term from a shift, accurate to about `1e-16` on that series. The Recipes
+page's "Regressing on the row number" shows the form; it skips `missing` rows
+where `AgeWeightedSum` is `missing`. A second shifted state would duplicate the
+co-moment's recentring and refold machinery, and its compile time, for no
+accuracy the co-moment lacks.
+
 `CountDistinct` is the one summarizer that departs from both of the rules
 above, and the one whose state is not O(1). It holds a `Set` of the values it
 has seen, so folding `n` rows costs O(distinct) memory rather than a few fields

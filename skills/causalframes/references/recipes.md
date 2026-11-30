@@ -1,6 +1,6 @@
 # Recipes
 
-Four patterns that are not obvious from the operator list, each of which might
+Five patterns that are not obvious from the operator list, each of which might
 seem to need an exit to `DataFrame`.
 
 ## Ranking within a group
@@ -156,6 +156,56 @@ Derive the table from an *earlier* window, as here. From the same window, it
 would give a row at time `t` values computed from rows after `t`. Within one
 window, join the derived stream itself instead:
 `facts |> asofjoin(scores; key = :id)`.
+
+## Regressing on the row number
+
+A least-squares fit on the row number (a linear-regression slope, a time
+series forecast, a correlation with the trend) needs the centred cross term
+`Σk·(y - ȳ)`, `k` the row's age. `AgeWeightedSum` gives `Σk·y`, and
+`Σk·(y - ȳ) = Σk·y - Σy·(n - 1)/2`, but when the values have a small spread at
+a large level that subtraction cancels: each sum is rounded at the scale of the
+level, and the difference keeps only what lies above that rounding. Instead,
+number the rows with a running `Count` and fit on that column with
+`LinearRegression`, `Covariance` or `Correlation`, which
+fold deviations from a shift near the data and so stay accurate at any level:
+
+```julia
+df = DataFrame(time = 1:6, y = 1000 .+ 1e-9 .* [3.0, 1.0, 4.0, 1.0, 5.0, 9.0])
+p = readtable(df) |>
+    addsummarycolumns(Count()) |>     # the row number
+    addrollingcolumns((w = Bars(4),),
+        [LinearRegression(:count, :y; name = :fit), Sum(:y), AgeWeightedSum(:y)]) |>
+    addcolumns(r -> (; slope = r.w_fit_count_beta,
+        # over 4 rows, Σk·(y - ȳ) = Σk·y - Σy·3/2 and Σ(k - k̄)² = 5
+        naive = (1.5 * r.w_y_sum - r.w_y_ageweightedsum) / 5)) |>
+    selectcolumns(:slope, :naive)
+DataFrame(load(Context(0, 10), p))
+
+# output
+
+6×3 DataFrame
+ Row │ time   slope              naive
+     │ Int64  Float64?           Float64?
+─────┼─────────────────────────────────────────────
+   1 │     1  missing            missing
+   2 │     2  missing            missing
+   3 │     3  missing            missing
+   4 │     4       -2.99997e-10       -2.99951e-10
+   5 │     5        8.9999e-10         9.00036e-10
+   6 │     6        1.90001e-9         1.90012e-9
+```
+
+`slope` is the exact fit to the stored values (which, at a level of 1000,
+aren't quite the `1e-9` multiples written) in every printed digit; `naive` is
+off from the fourth. The age is the newest row number less the row's own, so
+`Σk·(y - ȳ)` is `-(n - 1)` times `Covariance(:count, :y)`, and the correlation
+with age is minus `Correlation(:count, :y)`.
+
+Two differences from `AgeWeightedSum`: the fit skips rows with a
+`missing` value, fitting the rest at their own row numbers, where
+`AgeWeightedSum` gives `missing`; and a NaN gives NaN while it is in the window.
+With `key`, count with the same `key` as the window, so each key's rows are
+numbered apart.
 
 ## Fitting a model once and applying it later
 

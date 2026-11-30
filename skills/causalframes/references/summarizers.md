@@ -168,7 +168,10 @@ The sum of `column` weighted by each row's age, `Σₖ k·yₖ` where `k` counts
 rows folded after row `k` (`0` for the newest), in `:{column}_ageweightedsum`
 (`0` for no rows). With `Sum` and `Count` it gives the linearly
 weighted moving average `(n·Σy − Σk·y) / (n(n+1)/2)`, whose newest row weighs
-`n`, and a least-squares fit on the row number.
+`n`, and a least-squares fit on the row number. That fit's centred cross term,
+`Σk·y - Σy·(n - 1)/2`, cancels when the values have a small spread at a large
+level; fit on a running `Count` instead, as in
+Regressing on the row number.
 
 The element type follows `Sum`, and floats use compensated summation
 with NaN and ±Inf counted separately, so a rolling window recovers once they
