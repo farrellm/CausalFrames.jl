@@ -294,7 +294,11 @@ design rationale and performance constraints behind each module.
     (`freshwindowed`, flag `W`; tracking on the ordinary state cost
     `summarize` 8%) tracks its largest product (`peak`) and, past `REFOLDRATIO` times the window's scale (`Σd²`,
     or `√(qa·qb)` from plain squares kept only for a covariance), asks to be
-    refolded (`needsrefold`, internal, `false` for every other state; the
+    refolded (`needsrefold`, internal, `false` for every other state; an
+    overflowed product, issue #147, sets `peak` to `Inf` until a refold and
+    asks, as does a sum counting a nonfinite term or gone to `±Inf`, since
+    eviction under a different shift leaves its counts unbalanced or finite
+    garbage behind; the
     generated `anyrefold` reads a group's asks as straight-line `||`, so a
     group that can't ask compiles the check away). It costs 20-26% on regressions and
     `Correlation` over the old raw sums, and the error-free products up to
@@ -316,7 +320,8 @@ design rationale and performance constraints behind each module.
     fold and eviction, and it accumulated (6e-12 of a four-row kurtosis on a
     series through zero). The refold ask compares the largest `d⁴` with
     `REFOLDRATIO²·Σd⁴`, the co-moment's ratio on `|d|`; `REFOLDRATIO` alone
-    asked up to 160 times as often, for residues of only `n·eps²·d⁴`. The
+    asked up to 160 times as often, for residues of only `n·eps²·d⁴`. An
+    overflowed `d⁴` asks too, as for `CoMoment` (issue #147). The
     recentring (`recentre!`, both states', and `shiftpowers`) is `@noinline`:
     it runs once per many rows, and inlined, its double-double algebra was
     copied into every kernel specialization, about 27 s of the test suite's

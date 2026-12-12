@@ -1668,6 +1668,98 @@ end
     @test CausalFrames.needsrefold(st)
 end
 
+@testset "refold after an overflowing product leaves (issue #147)" begin
+    # A row whose deviation's power overflows is counted as a nonfinite term,
+    # and evicted under a later shift its power can be finite (or the
+    # reverse), so the counts never balanced: the window stayed Inf, NaN or
+    # finitely wrong once the row had gone. An overflow now asks for a refold.
+    q(v) = Rational{BigInt}.(v)
+    comoment(a, b) = (qa = q(a); qb = q(b);
+        sum((qa .- sum(qa) / length(qa)) .* (qb .- sum(qb) / length(qb))))
+    function shape(w, k)
+        n = length(w)
+        qw = q(w)
+        m = sum(qw) / n
+        m2, m3, m4 = (sum((qw .- m) .^ j) for j in 2:4)
+        k === :skewness && return Float64(
+            sqrt(big(n)) * BigFloat(m3) / BigFloat(m2)^1.5 * sqrt(big(n) * (n - 1)) /
+            (n - 2))
+        g2 = n * m4 / m2^2 - 3
+        return Float64((n - 1) * ((n + 1) * g2 + 6) / ((n - 2) * (n - 3)))
+    end
+    # every window path: Bars(4), a time window of 3 (four rows), and
+    # summarizewindows at ticks t over [t - 4, t), each from row `from` on
+    function paths(s, cols, name)
+        n = length(first(cols))
+        src = readtable(merge((time = collect(1:n),), cols))
+        r = DataFrame(
+            load(Context(0, n + 1),
+                src |> addrollingcolumns((b = Bars(4), t = 3), s)),
+        )
+        w = DataFrame(load(Context(0, n + 2), src |> summarizewindows(clock(1), 4, s)))
+        byt = Dict(zip(w.time, w[!, name]))
+        return i -> (r[i, Symbol(:b_, name)], r[i, Symbol(:t_, name)], byt[i+1])
+    end
+    near(v, want; rtol = 1e-14) = all(u -> isapprox(u, want; rtol), v)
+
+    a = [1.0, 2.0, 4.0, 1e155, 1.0, 3.0, 2.0, 5.0, 1.0, 2.0, 7.0, 3.0]
+    b = [0.5, 0.1, 0.9, 0.3, 0.8, 0.2, 0.7, 0.4, 0.6, 0.1, 0.3, 0.9]
+    # a covariance alone (Variance in the same group used to refold it)
+    at = paths(Covariance(:a, :b), (; a, b), :a_b_covariance)
+    @test all(i -> near(at(i), Float64(comoment(a[(i-3):i], b[(i-3):i]) / 3)), 8:12)
+    # ... and its correlation, with a spike on either column
+    for (u, v) in ((a, b), (b, a))
+        at = paths(Correlation(:u, :v), (; u, v), :u_v_correlation)
+        @test all(8:12) do i
+            wx, wy = u[(i-3):i], v[(i-3):i]
+            near(at(i),
+                Float64(
+                    comoment(wx, wy) / sqrt(BigFloat(comoment(wx, wx) * comoment(wy, wy))),
+                ))
+        end
+    end
+    # a square finite under one shift and not the other (the variance stayed Inf)
+    x = [1e154, 1e154, 1e154, -1e154, -1e154, 1.0, 2.0, 3.0, 5.0, 1.0, 2.0, 6.0]
+    at = paths(Variance(:x), (; x), :x_variance)
+    @test all(i -> near(at(i), Float64(comoment(x[(i-3):i], x[(i-3):i]) / 3)), 9:12)
+    # a fourth power overflowing past a spread of 1e77
+    x = [1.0, 2.0, 4.0, 1e78, 1.0, 3.0, 2.0, 5.0, 1.0, 2.0, 7.0, 3.0]
+    for k in (:skewness, :kurtosis)
+        s = k === :skewness ? Skewness(:x) : Kurtosis(:x)
+        at = paths(s, (; x), Symbol(:x_, k))
+        @test all(i -> near(at(i), shape(x[(i-3):i], k); rtol = 1e-12), 8:12)
+        # barwindow, the count window inside a recursive state
+        st = CausalFrames.barwindow(s, 4, (x = Float64,))
+        bw = [(CausalFrames.update!(st, (; x = v)); only(CausalFrames.value(st)))
+         for v in x]
+        @test all(i -> isapprox(bw[i], shape(x[(i-3):i], k); rtol = 1e-12), 8:12)
+    end
+
+    # the ask itself: while the sums count an overflowed product, by the
+    # windowed state only
+    intypes = (time = Int, x = Float64, y = Float64)
+    rows = [(time = i, x = Float64(i % 5), y = Float64(i % 3)) for i in 1:12]
+    rows[4] = (time = 4, x = 1e155, y = 1e155)
+    for s in (CausalFrames.CoMoment{:x,:x}(), CausalFrames.CoMoment{:x,:y}(),
+        CausalFrames.CentralMoments{:x}())
+        st = CausalFrames.freshwindowed(s, intypes)
+        asks = map(eachindex(rows)) do i
+            CausalFrames.update!(st, rows[i])
+            i > 4 && CausalFrames.downdate!(st, rows[i-4])
+            CausalFrames.needsrefold(st)
+        end
+        # an overflow asks until a refold (nothing refolds it here)
+        @test !any(asks[1:3]) && all(asks[4:end])
+        st = CausalFrames.fresh(s, intypes)
+        foreach(row -> CausalFrames.update!(st, row), rows)
+        @test !CausalFrames.needsrefold(st)
+        # a refold from the live rows clears it
+        st = CausalFrames.freshwindowed(s, intypes)
+        foreach(row -> CausalFrames.update!(st, row), rows[9:12])
+        @test !CausalFrames.needsrefold(st)
+    end
+end
+
 @testset "sum refold after a dominant term leaves" begin
     # The compensated sums lost what lay far below a large term's round-off,
     # and kept the loss after it had gone (issue #97, pandas GH#52407): they

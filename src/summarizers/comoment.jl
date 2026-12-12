@@ -63,7 +63,7 @@ mutable struct CoMomentState{N,A,B,T,M,S,W,P} <: SummarizerState
     sa::S   # Σ(a - ka)
     sb::S   # Σ(b - kb)
     sab::S  # Σ(a - ka)(b - kb)
-    peak::T # the largest |(a - ka)(b - kb)| folded since the sums restarted
+    peak::T # the largest |(a - ka)(b - kb)| folded since the sums restarted (Inf: overflow)
     qa::T   # Σ(a - ka)², plain; kept for A !== B only
     qb::T   # Σ(b - kb)², plain; kept for A !== B only (all three: W only)
     nonfinite::Int
@@ -194,17 +194,35 @@ end
 
 # Peak against the window's scale, as the comment on the struct describes,
 # squared for a covariance. A scale gone negative or to zero under round-off
-# asks too; a NaN one (an overflowed sum) doesn't, since refolding would not
-# change it. Read on every eviction, so the compensated pair is read as is.
+# asks too. Read on every eviction, so the compensated pair is read as is.
 # The covariance divides the peak by the ratio before squaring, so
 # `REFOLDRATIO²` is never formed.
+#
+# Only finite rows are folded, so an infinite peak, a nonfinite term counted
+# in a sum, or a sum or plain square gone to ±Inf is a product that overflowed
+# (issue #147), and asks too. A row's deviation differs between the shift it
+# was folded under and the one it is evicted under, so its product can
+# overflow at one and not the other, and recentring while it is live moves
+# the sums by overflowing products: the counts need not balance, and even
+# when they do the sums keep finite garbage at the row's scale once it has
+# gone. So the peak keeps an overflow (it is sticky until the sums restart or
+# are refolded), and the counts catch a product that overflows only on
+# eviction. While the overflowing row is live, every eviction refolds
+# (O(window) each), which only a spread past about 1e154 can cause.
 @inline function needsrefold(st::CoMomentState{N,A,B,T,M,S,W}) where {N,A,B,T,M,S,W}
     W || return false
+    comomentoverflowed(st) && return true
     r = convert(T, REFOLDRATIO)
     A === B && return st.peak > r * (st.sab.total + st.sab.comp)
     q = st.peak / r
     return q * q > max(st.qa * st.qb, zero(T))
 end
+
+@inline comomentoverflowed(st::CoMomentState{N,A,B}) where {N,A,B} =
+    !(
+        isfinite(st.peak) && compsound(st.sa) && compsound(st.sab) &&
+        (A === B || (compsound(st.sb) && isfinite(st.qa) && isfinite(st.qb)))
+    )
 
 # Move the shifts to (ka, kb). With δ the move,
 # Σ(a - ka - δa)(b - kb - δb) = Σab - δb·Σa - δa·Σb + n·δa·δb, each term folded

@@ -54,7 +54,7 @@ mutable struct CentralMomentState{N,C,T,M,S,W,P} <: SummarizerState
     s2::S   # Σd²
     s3::S   # Σd³
     s4::S   # Σd⁴
-    peak::T # the largest finite d⁴ folded since the sums restarted (W only)
+    peak::T # the largest d⁴ folded since the sums restarted (Inf: overflowed; W only)
     nonfinite::Int
     missings::Int
 end
@@ -182,7 +182,7 @@ end
     st.s1, st.s2, st.s3, st.s4 = foldpowers(st.s1, st.s2, st.s3, st.s4, d, 1)
     if W
         q = fourth(d)
-        st.peak = ifelse(isfinite(q) & (q > st.peak), q, st.peak)
+        st.peak = ifelse(q > st.peak, q, st.peak)  # d finite: q is never NaN
     end
     st.n += 1
     compensable(T) && 2 * st.age > st.n && recentre!(st, x, d)
@@ -214,10 +214,15 @@ end
 end
 
 # Read on every eviction, so the compensated pair is read as is. A Σd⁴ gone to
-# zero under round-off asks too; a NaN one doesn't. The ratio is applied once
-# to each side, as by the co-moment.
+# zero under round-off asks too. The ratio is applied once to each side, as by
+# the co-moment. A power that overflowed asks too, as for the co-moment
+# (issue #147, which `needsrefold`'s comment there explains): an infinite peak,
+# or a sum counting a nonfinite term or gone to ±Inf. A d⁴ overflows past a
+# spread of about 1e77.
 @inline function needsrefold(st::CentralMomentState{N,C,T,M,S,W}) where {N,C,T,M,S,W}
     W || return false
+    isfinite(st.peak) && compsound(st.s1) && compsound(st.s2) && compsound(st.s3) &&
+    compsound(st.s4) || return true
     r = convert(T, REFOLDRATIO)
     return st.peak / r > r * (st.s4.total + st.s4.comp)
 end
@@ -337,9 +342,7 @@ when every value is equal, and for fewer than three rows when corrected.
 Integer input gives `Float64`. Like [`Variance`](@ref), the state folds
 deviations from a shift near the data, so a large level doesn't cancel.
 A row more than about `1e77` from the others overflows the fourth power, so
-the result is `NaN` or wrong while it is folded, and in
-[`addrollingcolumns`](@ref) and [`summarizewindows`](@ref) windows can stay
-wrong after it has left.
+the result is `NaN` while it is folded, though it may be in range.
 
 # Arguments
 - `column`: a column name, or a row term `name => f` (see [`ColumnSpec`](@ref)).
@@ -380,9 +383,7 @@ when every value is equal, and for fewer than four rows when corrected.
 Integer input gives `Float64`. Like [`Variance`](@ref), the state folds
 deviations from a shift near the data, so a large level doesn't cancel.
 A row more than about `1e77` from the others overflows the fourth power, so
-the result is `NaN` or wrong while it is folded, and in
-[`addrollingcolumns`](@ref) and [`summarizewindows`](@ref) windows can stay
-wrong after it has left.
+the result is `NaN` while it is folded, though it may be in range.
 `Float16` input gives `Float16`, which tops out at 65504, while the kurtosis
 of `n` rows reaches about `n` (one spike among equal values): over more than
 about 65,000 rows it can be `Inf`. A `Float32` row term (`:x32 => r ->
