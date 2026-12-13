@@ -2646,6 +2646,20 @@ undo either, so the state asks to be **refolded** instead:
   row's product is part of that scale, so the state asks only once a dominant
   row has left, and what is left behind short of the ratio is at most about
   `eps · 2^10` of the scale;
+- a product that overflows asks too (issue #147). Only finite rows are
+  folded, so an overflow is a finite row whose product passed `floatmax`. A
+  row's deviation differs between the shift it was folded under and the one
+  it is evicted under, so the product can overflow at one and not the other,
+  and recentring while the row is live moves the sums by overflowing
+  products: the nonfinite counts need not balance, and even when they do the
+  sums keep finite garbage at the row's scale, so the state stayed `Inf` or
+  finitely wrong once the row had gone (a `Bars(4)` covariance kept `6.7e154`
+  among values below 10). So an overflowed product sets `peak` to `Inf`,
+  which sticks until the sums restart or are refolded, and the state also
+  asks while a sum counts a nonfinite term or its total, or a plain square,
+  is `±Inf` (a product overflowing only on eviction). While the overflowing
+  row is live every eviction refolds, but that takes a spread past about
+  `1.3e154`, where the variance itself overflows;
 - every caller that downdates — the running tier of `addrollingcolumns`
   (`Bars` and time windows) and `summarizewindows`, and `barwindow` — refolds
   the key's group from its live rows when one of its states asks, behind a
@@ -2696,7 +2710,10 @@ differs in three ways:
   351 times at `Bars(5)` against the variance's 213 and never at `Bars(20)`,
   and 1.1–1.6 times as often on Cauchy steps. Comparing with `2^10` itself
   asked up to 160 times as often. A window gone flat after a spread asks too,
-  so its sums are exactly `0` again.
+  so its sums are exactly `0` again, as does an overflowed power, as for the
+  co-moment: a `d⁴` overflows past a spread of about `1.2e77`, so while such
+  a row is live every eviction refolds and the value is `NaN` (the true
+  kurtosis may be in range), but once it has left the window is right again.
 
 The statistics follow pandas' rolling `skew` and `kurt`, which is also Excel's
 `SKEW` and `KURT` and TA-Lib's `KURTOSIS`: `corrected = true` (the default, as

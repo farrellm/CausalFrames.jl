@@ -223,6 +223,10 @@ end
 # Whether no nonfinite term is folded, so the pair is the whole sum.
 @inline compfinite(s::Compensated) = s.nans == 0 && s.posinf == 0 && s.neginf == 0
 
+# Whether a sum of finite rows' products holds no overflow: no nonfinite term
+# counted, nor a total gone to ±Inf (issue #147, the co-moments' refold ask).
+@inline compsound(s::Compensated) = compfinite(s) && isfinite(s.total)
+
 # AgeWeightedSum's S2: its finite pair plus another pair (S1's, or a scaled
 # one), as `compmerge` adds, leaving S2's counters at zero.
 @inline function pairadd(a::Compensated{A}, total::A, comp::A) where {A}
