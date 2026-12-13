@@ -765,7 +765,8 @@ apart); `intervalize/keyed` 249 fewer allocations.
 
 ## `addcolumns` written straight into columns (issue #144, 2026-12-13)
 
-Moving `addcolumns` onto a generated `rowcolumns` loop for concretely inferred
+Moving `addcolumns` onto a generated column loop (since merged into
+`mapcolumns`) for concretely inferred
 results did not cost compile time. A fresh process at `-t 1` (Julia 1.13)
 warmed two calls, then timed eight more `addcolumns` functions (one to three
 fields, `missing` and `Union` results among them), with each side run six
@@ -773,3 +774,14 @@ times and the first side alternated. `@timed` compile time averaged 3.59 s on
 master and 3.36 s on the branch, with the ranges overlapping. Runtime: loads
 of 1M rows with 7 input columns (minimums, 3 rounds each) ran 6.0 → 5.0 ms
 with one added column, 7.8 → 6.4 ms with two and 17.6 → 9.8 ms with five.
+
+The `/simplify` pass then merged that loop with `rowsdataframe`'s
+`unzipcolumns` into one generated `mapcolumns(f, rows, R)`, which builds the
+DataFrame too. Compile time: a fresh `-t 1` process timing five `addcolumns`
+and five summarizing transforms (`summarize`, `summarizecycles`,
+`addsummarycolumns`, `lastrow`, `addrollingcolumns`), 6 alternating runs per
+side, averaged 4.20 s before and 4.24 s after, with the ranges overlapping.
+Runtime: two worktrees, `-t1`, 6 rounds with the first side swapped,
+minimums: geomean 0.989 over 11 benchmarks, identical allocations,
+`rowwise/addcolumns` 0.91 (the names are now a literal, not collected per
+chunk).

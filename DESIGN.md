@@ -2495,10 +2495,11 @@ function, inference can give the concrete `NamedTuple{(:a,),Tuple{Any}}`, an
 `Any` column where the values would narrow. It uses inference only where that
 can't change a column's type: when `promote_op` gives a NamedTuple whose fields
 are all concrete, every row's value has exactly that type, so `addcolumns`
-writes each field straight into its own typed column (`rowcolumns`) instead of
+writes each field straight into its own typed column (`mapcolumns`, the loop
+`rowsdataframe` unzips rows with) instead of
 collecting a vector of rows and splitting it, giving the columns the values
 would. Any other result type (an abstract or `Union` field, a `Union` of
-NamedTuples, no fields) takes the value-typed comprehension. The direct path
+NamedTuples) takes the value-typed comprehension. The direct path
 halves the per-chunk memory, and on 1M rows it cut the transform's own time by
 a third (issue #144). It is also why `addcolumns` has no columnar form taking
 whole column vectors: that form would be no faster, and a function over a

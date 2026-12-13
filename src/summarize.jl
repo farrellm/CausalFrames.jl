@@ -956,25 +956,31 @@ rowsframe(rows::AbstractVector) = isempty(rows) ? nothing : rowsdataframe(rows)
 rowsdataframe(rows::AbstractVector) = DataFrame(rows)
 @generated function rowsdataframe(rows::AbstractVector{NamedTuple{N,T}}) where {N,T}
     (isempty(N) || !isconcretetype(NamedTuple{N,T})) && return :(DataFrame(rows))
-    names = Expr(:ref, :Symbol, map(QuoteNode, N)...)
-    return :(DataFrame(unzipcolumns(rows), $names; copycols = false))
+    return :(mapcolumns(identity, rows, $(NamedTuple{N,T})))
 end
 
-@generated function unzipcolumns(rows::AbstractVector{NamedTuple{N,T}}) where {N,T}
-    cols = [Symbol(:col, j) for j in eachindex(N)]
-    allocs = [:($(cols[j]) = Vector{$(fieldtype(T, j))}(undef, n)) for j in eachindex(N)]
-    sets = [:(@inbounds $(cols[j])[i] = getfield(r, $j)) for j in eachindex(N)]
+# `f` over every row of `rows` as a DataFrame with one typed column per field
+# of the concrete NamedTuple type `R`, filled in one pass. Shared by
+# `rowsdataframe` and `addcolumns`, which maps its function over the chunk's
+# rows without collecting them first.
+@generated function mapcolumns(f::F, rows, ::Type{R}) where {F,R}
+    cols = [Symbol(:col, j) for j in 1:fieldcount(R)]
+    allocs = [:($(cols[j]) = Vector{$(fieldtype(R, j))}(undef, n))
+              for j in 1:fieldcount(R)]
+    sets = [:(@inbounds $(cols[j])[i] = getfield(v, $j)) for j in 1:fieldcount(R)]
+    names = Expr(:ref, :Symbol, map(QuoteNode, fieldnames(R))...)
     return quote
         n = length(rows)
         $(allocs...)
         for (i, r) in enumerate(rows)
+            v = f(r)::R
             $(sets...)
         end
-        return AbstractVector[$(cols...)]
+        return DataFrame(AbstractVector[$(cols...)], $names; copycols = false)
     end
 end
 
-# Single-row DataFrame without specializing `unzipcolumns` per row type. Each
+# Single-row DataFrame without specializing `mapcolumns` per row type. Each
 # column's element type is the NamedTuple's declared field type, matching
 # `rowsdataframe([row])`.
 typedone(::Type{T}, v) where {T} = T[v]

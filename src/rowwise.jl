@@ -77,19 +77,14 @@ function addchunk(f, c::DataFrame)
 end
 
 # Function barrier: over concretely typed rows `promote_op` folds to a
-# constant, so the branch does too. When it gives a NamedTuple whose fields
-# are all concrete, every row's value has exactly that type, so writing each
-# field straight into its column gives the columns the value-typed path would,
-# without its intermediate vector of rows (half the memory, a third less
-# time). Anything else (a Union of NamedTuples, an abstract or Union field,
-# no fields, not a NamedTuple) takes the value-typed path.
+# constant, so the branch does too. A concrete NamedTuple with concrete fields
+# is every row's exact type, so its fields go straight into typed columns;
+# any other result takes the value-typed path (DESIGN.md says why).
 function addedcolumns(f::F, c::DataFrame, nt::NamedTuple) where {F}
     R = Base.promote_op(f, eltype(Tables.rows(nt)))
-    if R <: NamedTuple && isconcretetype(R) && fieldcount(R) > 0 &&
-       all(isconcretetype, fieldtypes(R))
+    if R <: NamedTuple && isconcretetype(R) && all(isconcretetype, fieldtypes(R))
         checkaddednames(c, fieldnames(R))
-        return DataFrame(rowcolumns(f, nt, R), collect(Symbol, fieldnames(R));
-            copycols = false)
+        return mapcolumns(f, Tables.rows(nt), R)
     end
     vals = rowvalues(f, nt)
     first(vals) isa NamedTuple || throw(
@@ -105,23 +100,6 @@ function checkaddednames(c::DataFrame, names)
         "addcolumns function may not return a time column"))
     checknewcolumns(c, names, "addcolumns")
     return nothing
-end
-
-# The columns of `f` over every row, one typed vector per field of `R`.
-@generated function rowcolumns(f::F, nt::NamedTuple, ::Type{R}) where {F,R}
-    cols = [Symbol(:col, j) for j in 1:fieldcount(R)]
-    allocs = [:($(cols[j]) = Vector{$(fieldtype(R, j))}(undef, n))
-              for j in 1:fieldcount(R)]
-    sets = [:(@inbounds $(cols[j])[i] = getfield(v, $j)) for j in 1:fieldcount(R)]
-    return quote
-        n = length(nt.time)
-        $(allocs...)
-        for (i, row) in enumerate(Tables.rows(nt))
-            v = f(row)::R
-            $(sets...)
-        end
-        return AbstractVector[$(cols...)]
-    end
 end
 
 # Function barrier: the comprehension's eltype is the narrowest NamedTuple
