@@ -300,6 +300,24 @@ time,bid,ask
     @test err isa ArgumentError
     @test occursin("addcolumns output column :bid collides", err.msg)
 
+    # Columns are typed as their values would be, whether the result type
+    # infers to concrete fields (written straight into columns) or not.
+    mixed = DataFrame(time = [1, 2, 3], m = Union{Missing,Float64}[1.0, missing, 2.0])
+    added(src, f) = DataFrame(load(Context(0, 100), src |> addcolumns(f)))
+    df = added(readtable(mixed), r -> (; a = 2.0 * r.time, s = "q", n = nothing))
+    @test eltype.(eachcol(df)[3:end]) == [Float64, String, Nothing]
+    @test df.a == [2.0, 4.0, 6.0]
+    # a Union field takes the type of the chunk's values
+    df = added(readtable(mixed), r -> (; y = r.m))
+    @test isequal(df.y, [1.0, missing, 2.0])
+    @test eltype(added(readtable(mixed[[1, 3], :]), r -> (; y = r.m)).y) == Float64
+    # and a Union of NamedTuples promotes as a comprehension does
+    @test eltype(added(readtable(mixed),
+        r -> r.time > 1 ? (; z = 1) : (; z = 1.5)).z) == Float64
+    # a failing row function fails the load either way
+    @test_throws ErrorException added(readtable(mixed),
+        r -> r.time > 2 ? error("boom") : (; y = r.time))
+
     # transforms on an empty frame are no-ops
     p = emptyframe() |> filterrows(r -> true) |> addcolumns(r -> (; y = 1))
     @test nrow(load(Context(0, 100), p)) == 0

@@ -72,18 +72,63 @@ end
 addcolumns(p::CausalPipeline, f) = addcolumns(f)(p)
 
 function addchunk(f, c::DataFrame)
-    vals = rowvalues(f, Tables.columntable(c))
+    # The chunk is owned, so its columns can be adopted rather than copied.
+    return hcat(c, addedcolumns(f, c, Tables.columntable(c)); copycols = false)
+end
+
+# Function barrier: over concretely typed rows `promote_op` folds to a
+# constant, so the branch does too. When it gives a NamedTuple whose fields
+# are all concrete, every row's value has exactly that type, so writing each
+# field straight into its column gives the columns the value-typed path would,
+# without its intermediate vector of rows (half the memory, a third less
+# time). Anything else (a Union of NamedTuples, an abstract or Union field,
+# no fields, not a NamedTuple) takes the value-typed path.
+function addedcolumns(f::F, c::DataFrame, nt::NamedTuple) where {F}
+    R = Base.promote_op(f, eltype(Tables.rows(nt)))
+    if directcolumns(R)
+        checkaddednames(c, fieldnames(R))
+        return DataFrame(rowcolumns(f, nt, R), collect(Symbol, fieldnames(R));
+            copycols = false)
+    end
+    vals = rowvalues(f, nt)
     first(vals) isa NamedTuple || throw(
         ArgumentError(
             "addcolumns function must return a NamedTuple, got $(typeof(first(vals)))"),
     )
-    :time in keys(first(vals)) && throw(ArgumentError(
-        "addcolumns function may not return a time column"))
-    checknewcolumns(c, keys(first(vals)), "addcolumns")
-    # The chunk is owned, so its columns can be adopted rather than copied.
-    return hcat(c, rowsdataframe(vals); copycols = false)
+    checkaddednames(c, keys(first(vals)))
+    return rowsdataframe(vals)
 end
 
-# Function barrier: over concretely typed rows the comprehension infers a
-# concrete NamedTuple eltype, so DataFrame builds typed columns directly.
+function checkaddednames(c::DataFrame, names)
+    :time in names && throw(ArgumentError(
+        "addcolumns function may not return a time column"))
+    checknewcolumns(c, names, "addcolumns")
+    return nothing
+end
+
+directcolumns(::Type) = false
+function directcolumns(::Type{R}) where {R<:NamedTuple}
+    return isconcretetype(R) && fieldcount(R) > 0 &&
+           all(isconcretetype, fieldtypes(R))
+end
+
+# The columns of `f` over every row, one typed vector per field of `R`.
+@generated function rowcolumns(f::F, nt::NamedTuple, ::Type{R}) where {F,R}
+    cols = [Symbol(:col, j) for j in 1:fieldcount(R)]
+    allocs = [:($(cols[j]) = Vector{$(fieldtype(R, j))}(undef, n))
+              for j in 1:fieldcount(R)]
+    sets = [:(@inbounds $(cols[j])[i] = getfield(v, $j)) for j in 1:fieldcount(R)]
+    return quote
+        n = length(nt.time)
+        $(allocs...)
+        for (i, row) in enumerate(Tables.rows(nt))
+            v = f(row)::R
+            $(sets...)
+        end
+        return AbstractVector[$(cols...)]
+    end
+end
+
+# Function barrier: the comprehension's eltype is the narrowest NamedTuple
+# holding every value, so DataFrame builds typed columns directly.
 rowvalues(f, nt::NamedTuple) = [f(row) for row in Tables.rows(nt)]

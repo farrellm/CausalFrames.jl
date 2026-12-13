@@ -762,3 +762,14 @@ against the PR without it, 27 benchmarks of `summarize`, `windows`,
 identically built environments, `-t1`, 4 rounds with the first side swapped,
 minimums: geomean 0.995; `windows/tracking-keyed` 0.958 (faster, ranges
 apart); `intervalize/keyed` 249 fewer allocations.
+
+## `addcolumns` written straight into columns (issue #144, 2026-12-13)
+
+Moving `addcolumns` onto a generated `rowcolumns` loop for concretely inferred
+results did not cost compile time. A fresh process at `-t 1` (Julia 1.13)
+warmed two calls, then timed eight more `addcolumns` functions (one to three
+fields, `missing` and `Union` results among them), with each side run six
+times and the first side alternated. `@timed` compile time averaged 3.59 s on
+master and 3.36 s on the branch, with the ranges overlapping. Runtime: loads
+of 1M rows with 7 input columns (minimums, 3 rounds each) ran 6.0 → 5.0 ms
+with one added column, 7.8 → 6.4 ms with two and 17.6 → 9.8 ms with five.

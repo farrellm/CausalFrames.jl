@@ -2492,7 +2492,19 @@ in every chunk and changes only when an input column's type does. The input
 types are read from the merged table, so a term widens through the ordinary
 `widenstate` path. `addcolumns` stays value-typed: for a NamedTuple-returning
 function, inference can give the concrete `NamedTuple{(:a,),Tuple{Any}}`, an
-`Any` column where the values would narrow.
+`Any` column where the values would narrow. It uses inference only where that
+can't change a column's type: when `promote_op` gives a NamedTuple whose fields
+are all concrete, every row's value has exactly that type, so `addcolumns`
+writes each field straight into its own typed column (`rowcolumns`) instead of
+collecting a vector of rows and splitting it, giving the columns the values
+would. Any other result type (an abstract or `Union` field, a `Union` of
+NamedTuples, no fields) takes the value-typed comprehension. The direct path
+halves the per-chunk memory, and on 1M rows it cut the transform's own time by
+a third (issue #144). It is also why `addcolumns` has no columnar form taking
+whole column vectors: that form would be no faster, and a function over a
+chunk's whole column could read rows later than the one it computes
+(`x .- mean(x)`), so its output would depend on where the chunks split and
+would not be causal.
 Everything downstream — compensation, nonfinite and `missing` counting,
 the running tier's eviction, rolling buffers — sees an ordinary column, and
 `f` runs once per row however many summarizers read the term. The cost is one

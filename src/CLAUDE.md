@@ -482,7 +482,11 @@ design rationale and performance constraints behind each module.
   pays for every input column per row (issue #112): that cost is documented
   and accepted, since a lazy row would break #107's `NamedTuple` promise, so
   don't "fix" it with a row wrapper. `addcolumns` stays value-typed
-  (`rowvalues`; DESIGN.md says why). The term vectors must never reach an
+  (`rowvalues`; DESIGN.md says why), except when `promote_op` gives a
+  NamedTuple with only concrete fields: then `rowcolumns` writes each field
+  straight into a typed column, skipping the vector of rows (issue #144).
+  Don't widen that test to `Union` or abstract fields, whose columns the values
+  would narrow. The term vectors must never reach an
   output.
   The two transforms that store rows (`addrollingcolumns`,
   `summarizewindows`) then cut that table to `storedcolumns` (`:time`, the
