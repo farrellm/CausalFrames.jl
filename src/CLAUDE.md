@@ -463,7 +463,7 @@ design rationale and performance constraints behind each module.
   once where `DataFrame(rows)` compiles Tables.jl's path per row type (and is
   faster). Single-row flushes (`summarizeflush`, `lastrowflush!`) use
   `rowdataframe`, which builds one-element typed columns via `typedone` without
-  compiling `unzipcolumns` per row type (a column-wise `emptygrid` measured no
+  compiling `mapcolumns` per row type (a column-wise `emptygrid` measured no
   compile saving: the no-data grid is rare). `promotefields` is `@generated`
   so it folds to a constant type without compiling a `Base.ntuple` closure per
   `(VT, E)` pair. `prototypes` expands dependencies topologically and
@@ -482,8 +482,12 @@ design rationale and performance constraints behind each module.
   pays for every input column per row (issue #112): that cost is documented
   and accepted, since a lazy row would break #107's `NamedTuple` promise, so
   don't "fix" it with a row wrapper. `addcolumns` stays value-typed
-  (`rowvalues`; DESIGN.md says why). The term vectors must never reach an
-  output.
+  (`rowvalues`; DESIGN.md says why), except when `promote_op` gives a
+  NamedTuple with only concrete fields: then `mapcolumns`, `rowsdataframe`'s
+  column loop, writes each field straight into a typed column, skipping the
+  vector of rows (issue #144). Don't widen that test to `Union` or abstract
+  fields, whose columns the values would narrow. The term vectors must never
+  reach an output.
   The two transforms that store rows (`addrollingcolumns`,
   `summarizewindows`) then cut that table to `storedcolumns` (`:time`, the
   keys and the summarizers' `inputcolumns`) with `projectinput`, per chunk:
