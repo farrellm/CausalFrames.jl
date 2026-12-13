@@ -85,7 +85,8 @@ end
 # no fields, not a NamedTuple) takes the value-typed path.
 function addedcolumns(f::F, c::DataFrame, nt::NamedTuple) where {F}
     R = Base.promote_op(f, eltype(Tables.rows(nt)))
-    if directcolumns(R)
+    if R <: NamedTuple && isconcretetype(R) && fieldcount(R) > 0 &&
+       all(isconcretetype, fieldtypes(R))
         checkaddednames(c, fieldnames(R))
         return DataFrame(rowcolumns(f, nt, R), collect(Symbol, fieldnames(R));
             copycols = false)
@@ -104,12 +105,6 @@ function checkaddednames(c::DataFrame, names)
         "addcolumns function may not return a time column"))
     checknewcolumns(c, names, "addcolumns")
     return nothing
-end
-
-directcolumns(::Type) = false
-function directcolumns(::Type{R}) where {R<:NamedTuple}
-    return isconcretetype(R) && fieldcount(R) > 0 &&
-           all(isconcretetype, fieldtypes(R))
 end
 
 # The columns of `f` over every row, one typed vector per field of `R`.
