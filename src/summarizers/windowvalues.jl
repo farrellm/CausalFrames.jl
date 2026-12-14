@@ -181,11 +181,15 @@ fresh(s::MeanAbsDev{C}, ::NamedTuple) where {C} =
     V0 = absdevtype(T, nonmissingtype(A))
     V = maybemissing(V0, M)
     M && st.missings > 0 && return NamedTuple{(N,),Tuple{V}}((missing,))
-    st.nans > 0 && return NamedTuple{(N,),Tuple{V}}((nanof(V0),))
+    st.nans > 0 && return NamedTuple{(N,),Tuple{V}}((mean,))
     # mean is present here, but the compiler can't know it; the test splits
     # the Union
     ismissing(mean) && return NamedTuple{(N,),Tuple{V}}((missing,))
     vs = view(st.vals, st.head:length(st.vals))
+    # A plain sum of mixed numeric types can retain a NaN after its row leaves.
+    if !compensable(accumvaluetype(sumtype(T))) && isnanvalue(mean)
+        mean = sum(vs) / length(vs)
+    end
     return NamedTuple{(N,),Tuple{V}}((absdevmean(vs, mean),))
 end
 
@@ -197,7 +201,7 @@ end
 # re-check JET and the allocation tests, and benchmark it against this loop
 # (`@simd` measured slightly faster than `sum` at windows of 14 to 1,000 rows).
 @inline function absdevmean(v::AbstractVector, m)
-    s = zero(abs(zero(eltype(v)) - m))
+    s = @inbounds zero(abs(v[firstindex(v)] - m))
     @simd for i in eachindex(v)
         @inbounds s += abs(v[i] - m)
     end
@@ -207,5 +211,6 @@ end
 # The scan's type from the value and mean types, so `value` needs no inference
 # of the scan itself. An all-missing column (T = Union{}) has no scan to type,
 # so its output is Missing.
-absdevtype(::Type{T}, ::Type{F}) where {T,F} = typeof(abs(zero(T) - zero(F)) / 1)
+absdevtype(::Type{T}, ::Type{F}) where {T,F} =
+    Base.promote_op((x, m) -> abs(x - m) / 1, T, F)
 absdevtype(::Type{Union{}}, ::Type{F}) where {F} = Union{}

@@ -83,6 +83,12 @@ mutable struct AccumState{N,A,T,M,S} <: SummarizerState
     missings::Int
 end
 
+# The sum of different floating types uses their common arithmetic type.
+# A Union itself has no zero for the compensated accumulator.
+promotefloats(T) = T
+promotefloats(T::Union) = promote_type(promotefloats(T.a), promotefloats(T.b))
+accumvaluetype(T) = T <: AbstractFloat ? promotefloats(T) : T
+
 # The sum family's constructor, from the accumulator type, with the storage
 # `accstorage` picks, or for the windowed state `trackedstorage`. An
 # all-Missing column (accumulator type `Missing`) has no non-missing type to
@@ -90,7 +96,7 @@ end
 function accumfresh(term, N::Symbol, ::Type{A}, storage = accstorage) where {A}
     A === Missing && return MissingState{N}(term)
     M = Missing <: A
-    An = nonmissingtype(A)
+    An = accumvaluetype(nonmissingtype(A))
     S = storage(An)
     return AccumState{N,An,typeof(term),M,S}(term, acczero(S), 0)
 end

@@ -2217,8 +2217,9 @@ as an output column would alias one state across every row, which its
 docstring forbids. `combine!` merges into a scratch vector and swaps it in, so
 `dest` may alias either input.
 
-`missing` and NaN are counted rather than stored, as the sum family counts
-them, so the vector is totally ordered by `isless` (±0.0 stay distinct; equal
+`missing` and NaN are counted outside the sorted vector, as the sum family counts
+them. The state retains one observed NaN for quantiles over abstract or mixed
+columns. The vector is totally ordered by `isless` (±0.0 stay distinct; equal
 values are `isequal`, so which copy `downdate!` removes does not matter). A
 `missing` in the rows gives `missing` and a NaN gives NaN — `Statistics.median`'s
 propagation, where `Statistics.quantile` raises — and both recover once their
@@ -2257,6 +2258,8 @@ a sum of `abs(v − mean)` in an `@simd` loop, which is O(window) per row. TA-Li
 the same cost, and an indicator's window is short. The mean is the compensated
 `Mean`, so the deviations are taken from the correctly rounded centre, not a
 drifting running sum. `missing` and NaN propagate as for the order statistics.
+For mixed numeric types, the plain sum can retain a NaN after its row leaves.
+In that case the mean is recomputed from the current window's values.
 
 The scan needs every value but not their order, so the values come from their
 own accumulator, `WindowValues(column)` (unexported, documented like

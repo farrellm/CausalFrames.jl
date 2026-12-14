@@ -41,17 +41,18 @@ SortedValues(column::ColumnSpec) = withterms(SortedValues{colname(column)}(), co
 
 # A sorted Vector rather than a tree or skip list: a binary search plus a
 # memmove stays cheap far past typical window sizes (DESIGN.md has the
-# measurements). `missing` and NaN are counted, not stored, so the vector is
-# totally ordered by `isless` and both recover once their row leaves. M flags a
+# measurements). Counts keep `missing` and NaN out of the sorted vector. One
+# observed NaN supplies its value even for abstract column types. M flags a
 # Missing-admitting column. `scratch` is the buffer `combine!` swaps with `vals`.
 mutable struct SortedState{C,N,T,M} <: SummarizerState
     vals::Vector{T}
     scratch::Vector{T}
     nans::Int
     missings::Int
+    nan::Union{Nothing,T}
 end
 
-SortedState{C,N,T,M}() where {C,N,T,M} = SortedState{C,N,T,M}(T[], T[], 0, 0)
+SortedState{C,N,T,M}() where {C,N,T,M} = SortedState{C,N,T,M}(T[], T[], 0, 0, nothing)
 
 sortedname(C::Symbol) = Symbol(C, :_sortedvalues)
 
@@ -73,6 +74,7 @@ fresh(::S) where {S<:SortedState} = S()
     empty!(st.vals)
     st.nans = 0
     st.missings = 0
+    st.nan = nothing
     return st
 end
 # A new value goes after its equals, keeping fold order; removal may take any
@@ -83,6 +85,7 @@ end
         st.missings += 1
     elseif isnanvalue(v)
         st.nans += 1
+        st.nan = v
     else
         vals = st.vals
         insert!(vals, searchsortedlast(vals, v) + 1, v)
@@ -95,6 +98,7 @@ end
         st.missings -= 1
     elseif isnanvalue(v)
         st.nans -= 1
+        iszero(st.nans) && (st.nan = nothing)
     else
         vals = st.vals
         deleteat!(vals, searchsortedfirst(vals, v))
@@ -109,9 +113,12 @@ function combine!(dest::SortedState{C,N,T,M}, a::SortedState{C,N,T,M},
     mergesorted!(out, a.vals, b.vals)
     nans = a.nans + b.nans
     missings = a.missings + b.missings
+    # Later NaNs survive oldest-first removal for as long as the count stays positive.
+    nan = b.nans > 0 ? b.nan : a.nan
     dest.scratch = dest.vals
     dest.vals = out
     dest.nans, dest.missings = nans, missings
+    dest.nan = nan
     return nothing
 end
 value(st::SortedState{C,N,T,M}) where {C,N,T,M} =
@@ -122,6 +129,7 @@ function widenstate(st::SortedState{C,N,T,M}, intypes::NamedTuple) where {C,N,T,
     typeof(w) === typeof(st) && return st
     append!(w.vals, st.vals)
     w.nans, w.missings = st.nans, st.missings
+    w.nan = st.nan
     return w
 end
 
@@ -290,16 +298,13 @@ fresh(m::Median{C}, ::NamedTuple) where {C} =
     K = length(PS)
     M && st.missings > 0 &&
         return NamedTuple{NS,NTuple{K,V}}(ntuple(_ -> missing, Val(K)))
-    st.nans > 0 &&
-        return NamedTuple{NS,NTuple{K,V}}(ntuple(_ -> nanof(V0), Val(K)))
+    if st.nans > 0
+        nan = st.nan::T
+        return NamedTuple{NS,NTuple{K,V}}(ntuple(_ -> nan, Val(K)))
+    end
     vs = st.vals
     return NamedTuple{NS,NTuple{K,V}}(map(p -> orderstat(vs, p, Val(I)), PS))
 end
-
-# Only a float column counts NaNs, so the fallback is unreachable.
-@inline nanof(::Type{V}) where {V<:AbstractFloat} = V(NaN)
-@noinline nanof(::Type{V}) where {V} =
-    throw(ArgumentError("Quantile: a NaN was counted in a column without one"))
 
 @inline orderstat(v::Vector, p::Float64, ::Val{:linear}) = linearquantile(v, p)
 @inline orderstat(v::Vector, p::Float64, ::Val{:nearestrank}) =

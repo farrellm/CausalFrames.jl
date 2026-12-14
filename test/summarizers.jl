@@ -2819,6 +2819,67 @@ end
     @test (@allocated slide(states, 1001, 1000)) == 0
 end
 
+@testset "Oldest-first removal of NaNs from combined ranges" begin
+    schema = (; x = Real)
+    left = CausalFrames.fresh(CausalFrames.SortedValues(:x), schema)
+    right, dest = CausalFrames.fresh(left), CausalFrames.fresh(left)
+    CausalFrames.update!(left, (; x = NaN32))
+    CausalFrames.update!(right, (; x = NaN))
+    CausalFrames.combine!(dest, left, right)
+    CausalFrames.downdate!(dest, (; x = NaN32))
+    q = CausalFrames.fresh(Quantile(:x, 0.5; interpolation = :nearestrank), schema)
+    @test CausalFrames.value(q, CausalFrames.value(dest)).x_quantile_50 === NaN
+end
+
+abstract type OrderedFloat <: AbstractFloat end
+struct OrderedValue <: OrderedFloat
+    value::Float32
+end
+Base.isnan(x::OrderedValue) = isnan(x.value)
+Base.isless(a::OrderedValue, b::OrderedValue) = isless(a.value, b.value)
+
+@testset "NaN in union and abstract numeric columns" begin
+    summaries =
+        [Quantile(:x, 0.5; interpolation = :nearestrank), Median(:x), MeanAbsDev(:x)]
+    for xs in (Union{Int,Float64}[1, NaN, 3, 4], Union{Int,Float32}[1, NaN32, 3, 4],
+        Union{Float16,Float32}[Float16(1), NaN32, 3.0f0, 4.0f0], Real[1, NaN, 3, 4],
+        Any[1, NaN, 3, 4])
+        source = readtable(DataFrame(time = eachindex(xs), x = xs))
+        df = DataFrame(
+            load(Context(1, 5), source |> addrollingcolumns((w = Bars(2),), summaries)),
+        )
+        @test all(ismissing, df[1, 3:end])
+        @test all(isnan, df[2, 3:end]) && all(isnan, df[3, 3:end])
+        @test df.w_x_quantile_50[2] === xs[2]
+        @test Tuple(df[4, 3:end]) == (3, 3.5, 0.5)
+    end
+    # Nearest rank needs only ordering, including for a float family with no
+    # conversion from the built-in NaN to its abstract column type.
+    nan = OrderedValue(NaN32)
+    xs = OrderedFloat[OrderedValue(1), nan, OrderedValue(3), OrderedValue(4)]
+    nearest = Quantile(:x, 0.5; interpolation = :nearestrank)
+    source = readtable(DataFrame(time = eachindex(xs), x = xs))
+    df =
+        DataFrame(load(Context(1, 5), source |> addrollingcolumns((w = Bars(2),), nearest)))
+    @test df.w_x_quantile_50[2] === nan
+    @test df.w_x_quantile_50[3] === nan
+    @test df.w_x_quantile_50[4] === xs[3]
+
+    sv = CausalFrames.SortedValues(:x)
+    st = CausalFrames.fresh(sv, (x = OrderedFloat,))
+    merged = CausalFrames.fresh(st)
+    CausalFrames.update!(st, (x = nan,))
+    CausalFrames.combine!(merged, merged, st)
+    wider = CausalFrames.widenstate(merged, (x = Real,))
+    q = CausalFrames.fresh(nearest, (x = Real,))
+    @test only(CausalFrames.value(q, CausalFrames.value(wider))) === nan
+
+    narrow = CausalFrames.fresh(sv, (x = Float32,))
+    CausalFrames.update!(narrow, (x = NaN32,))
+    wider = CausalFrames.widenstate(narrow, (x = Float64,))
+    @test only(CausalFrames.value(q, CausalFrames.value(wider))) === Float64(NaN32)
+end
+
 @testset "MeanAbsDev" begin
     mad(w) = sum(abs.(w .- Statistics.mean(w))) / length(w)
     summarized(xs, ss) = DataFrame(
