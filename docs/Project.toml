@@ -9,6 +9,9 @@ MLJLinearModels = "6ee0df7b-362f-4a72-a706-9e79364fb692"
 MLJModelInterface = "e80e1ace-859a-464e-9ed9-23947d8ae3ea"
 Parquet2 = "98572fba-bba0-415d-956f-fa77e587d26d"
 
+[sources]
+CausalFrames = {path = ".."}
+
 [compat]
 CSV = "0.10, 1.1"
 DataFrames = "1.8.2"
