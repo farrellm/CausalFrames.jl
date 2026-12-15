@@ -313,6 +313,19 @@ time,bid,ask
     @test eltype(added(mixed[[1, 3], :], r -> (; y = r.m)).y) == Float64
     # and a Union of NamedTuples promotes as a comprehension does
     @test eltype(added(mixed, r -> r.time > 1 ? (; z = 1) : (; z = 1.5)).z) == Float64
+    # A later row must match the names of the first, even when inference
+    # could not determine the output type before evaluating the function.
+    for later in ((; a = 2, b = 99, time = 999), (; b = 99), 42)
+        err = try
+            added(mixed, r -> r.time == 1 ? (; a = 1) : later)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("addcolumns", sprint(showerror, err))
+    end
+    @test_throws ArgumentError added(
+        mixed, r -> r.time == 1 ? (; a = 1, b = 2) : (; b = 2, a = 1))
     # a failing row function fails the load on either path
     @test_throws ErrorException added(
         mixed,

@@ -47,8 +47,9 @@ A transform appending columns computed from each row.
 # Arguments
 - `f`: a function `row -> NamedTuple`, where the `NamedTuple` maps each new
   column name to its value in that row. `row` is as for [`filterrows`](@ref).
-  Returning anything but a `NamedTuple`, or a name already in the input
-  (including `time`), is an `ArgumentError`.
+  Each row in a chunk must return a `NamedTuple` with the same names in the
+  same order. Different names, a different order, or a name already in the
+  input (including `time`) raise an `ArgumentError`.
 
 ```jldoctest
 p = readtable(DataFrame(time = [1, 2], bid = [10.0, 10.5], ask = [10.2, 10.7]))
@@ -87,13 +88,21 @@ function addedcolumns(f::F, c::DataFrame, nt::NamedTuple) where {F}
         return mapcolumns(f, Tables.rows(nt), R)
     end
     vals = rowvalues(f, nt)
-    first(vals) isa NamedTuple || throw(
-        ArgumentError(
-            "addcolumns function must return a NamedTuple, got $(typeof(first(vals)))"),
-    )
-    checkaddednames(c, keys(first(vals)))
+    expected = addednames(first(vals))
+    checkaddednames(c, expected)
+    for row in Iterators.drop(vals, 1)
+        names = addednames(row)
+        names == expected || throw(
+            ArgumentError(
+                "addcolumns function returned column names $names, expected $expected"),
+        )
+    end
     return rowsdataframe(vals)
 end
+
+addednames(row::NamedTuple) = keys(row)
+addednames(row) = throw(ArgumentError(
+    "addcolumns function must return a NamedTuple, got $(typeof(row))"))
 
 function checkaddednames(c::DataFrame, names)
     :time in names && throw(ArgumentError(
