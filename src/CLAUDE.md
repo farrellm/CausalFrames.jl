@@ -6,8 +6,11 @@ design rationale and performance constraints behind each module.
 - `src/context.jl` / `src/chunks.jl` — `Context{T}`, the `[start, stop)`
   evaluation window, with `widenstart`, which every operator reading before
   `start` (a tolerance, a look-back) uses to widen and validate it, its mirror
-  `widenstop` for the acausal operators reading past `stop`, and the shared
-  integer-argument checks `checkpositive`/`checknonnegative`; and the
+  `widenstop` for the acausal operators reading past `stop`, the shared
+  integer-argument checks `checkpositive`/`checknonnegative`, and `hasnan`,
+  every entry point's refusal of a `NaN` float time (DESIGN.md's "Float
+  times"): given whether the column is known sorted, it reads only the last
+  value, so the sources pay no extra scan; and the
   internal chunk protocol (`ChunkSource`, `chunkmap`): a single-pass lazy
   iterator of non-empty DataFrame chunks whose consumers own what they're
   given. Empty chunks are filtered out here, so downstream code may assume a
@@ -102,7 +105,8 @@ design rationale and performance constraints behind each module.
     clip options, window, carried `prevtime` and `done` flag), `clipchunk!`
     (`resolvechunk!` — rename, keep `columns`, resolve `:time`, missing times
     via `table.jl`'s `presentrows`, shared with `gatherchunk!` — then
-    sortedness, clip, convert). `readscolumn` is the one predicate every
+    sortedness and `NaN`, clip, convert; `gatherchunk!` scans for `NaN`
+    itself, since its window scan would drop one silently). `readscolumn` is the one predicate every
     reader pushes `columns` down by (through `keptfilecolumns`, the one carrier
     rule; CSV.jl's `select` is that list over the header, read first), over
     `keepscolumn`, which `readtable` shares, and `keepcolumns!` holds each

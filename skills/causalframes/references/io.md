@@ -47,7 +47,7 @@ window. Column types are **not** inferred: every column is a `String` unless
   `:time`; a `Symbol` naming another column (after `rename`), which is renamed
   to `:time` and must not coexist with one; or a function `row -> time`,
   whose result replaces any existing `:time`. The result is converted to the
-  context's time type.
+  context's time type. A `NaN` time is an `ArgumentError`.
 - `rename = nothing`: a map (`Dict` from old to new name) or a function
   `name -> name`, applied to the column names after typing and before `time` is
   resolved.
@@ -92,7 +92,9 @@ window.
 #### Keywords
 - `columns = nothing`: the columns to read, as for `readcsv`; the
   others are never decoded.
-- `time = nothing`: where `:time` comes from, as for `readcsv`.
+- `time = nothing`: where `:time` comes from, as for `readcsv`. A `NaN` time is
+  an `ArgumentError`, though DuckDB's pushed-down window skips `NaN` times
+  silently, as it skips nulls.
 - `rename = nothing`: a map or a `name -> name` function applied to the column
   names before `time` is resolved, as for `readcsv`.
 - `sort = false`: stably sort the rows by time, for a file not stored in time

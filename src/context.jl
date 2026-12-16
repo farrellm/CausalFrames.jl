@@ -32,6 +32,23 @@ The time type of a context.
 """
 timetype(::Context{T}) where {T} = T
 
+# A float time is never NaN where the package stores one (DESIGN.md's
+# "Float times"): `isless` orders NaN after every number, so a sorted check
+# passes a trailing NaN that every `<`/`>=` downstream then mishandles. The
+# sources, `settime` and the `CausalFrame` constructor refuse it with
+# `hasnan`, given whether `times` is non-decreasing under `isless` (checked,
+# or vouched for). Sorted NaNs trail, so a sorted concrete float column needs
+# one look at its last value; a concrete non-float column none, which the
+# type decides at compile time.
+function hasnan(times::AbstractVector, sorted::Bool)
+    S = nonmissingtype(eltype(times))
+    S <: AbstractFloat || !isconcretetype(S) || return false
+    isempty(times) && return false
+    sorted && return isnantime(last(times))
+    return any(isnantime, times)
+end
+isnantime(x) = x isa AbstractFloat && isnan(x)
+
 # Eager checks of an integer argument; `what` names the operator and argument.
 checkpositive(n::Integer, what::String) =
     n > 0 || throw(ArgumentError("$what must be positive, got $n"))

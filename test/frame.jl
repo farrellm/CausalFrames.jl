@@ -18,6 +18,11 @@ end
     # non-decreasing across chunk boundaries
     @test_throws ArgumentError CausalFrame(ctx,
         [DataFrame(time = [4, 5]), DataFrame(time = [3])])
+    # a NaN time, which isless would sort last
+    @test_throws "chunk :time column has NaN values" CausalFrame(Context(0.0, 10.0),
+        DataFrame(time = [1.0, NaN]))
+    @test_throws "has NaN values" CausalFrame(Context(0.0, 10.0),
+        [DataFrame(time = [1.0]), DataFrame(time = [NaN, 2.0])])
     # chunks must share a schema
     @test_throws ArgumentError CausalFrame(ctx,
         [DataFrame(time = [1], x = [1]), DataFrame(time = [2])])

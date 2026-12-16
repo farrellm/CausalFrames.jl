@@ -106,7 +106,9 @@ function clipchunk!(clip::SourceClip{T}, df::DataFrame) where {T}
     # first, so the chunk is copied once.
     present = resolvechunk!(clip, df)
     times = present === nothing ? df.time : view(df.time, present)
-    issorted(times) || throw(ArgumentError(unordered(what, path)))
+    sorted = issorted(times)
+    hasnan(times, sorted) && throw(ArgumentError(nantime(what, path)))
+    sorted || throw(ArgumentError(unordered(what, path)))
     if !isempty(times)
         clip.prevtime !== nothing && first(times) < clip.prevtime &&
             throw(ArgumentError(unordered(what, path)))
@@ -162,6 +164,9 @@ end
 # file is exhausted.
 function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
     present = resolvechunk!(clip, df)
+    # The window scan would drop a NaN time silently, so it is refused first.
+    hasnan(present === nothing ? df.time : view(df.time, present), false) &&
+        throw(ArgumentError(nantime(clip.what, clip.path)))
     closed, start, stop = clip.closed, clip.start, clip.stop
     rows =
         present === nothing ? windowrows(df.time, closed, start, stop) :
@@ -203,6 +208,11 @@ unordered(
     what::String,
     path::String,
 ) = "time column in $(sourcename(what, path)) is not non-decreasing"
+
+nantime(
+    what::String,
+    path::String,
+) = "time column in $(sourcename(what, path)) has NaN values"
 
 # The error for a textual time column, which can't be ordered against the
 # window. The hint depends on the cause: a `time` function to fix, CSV's

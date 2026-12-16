@@ -181,8 +181,8 @@ type and clipped to `[start, stop)`; other columns pass through.
 Each of these is an `ArgumentError` when the pipeline runs: a row whose new
 time is earlier than its old one (see
 [`Acausal.settime`](@ref CausalFrames.Acausal.settime)), a new time column
-that decreases within or across chunks, a textual new time, and a `missing` one
-(drop such rows first with [`filterrows`](@ref)).
+that decreases within or across chunks, a textual new time, and a `missing` or
+`NaN` one (drop such rows first with [`filterrows`](@ref)).
 
 The input is not widened: it runs over `[start, stop)`, so a row outside the
 window is never seen, even if `spec` would move it inside. Hence loading
@@ -235,8 +235,14 @@ function settimechunk!(st::SetTimeState{T}, spec, c::DataFrame, start::T, stop::
     causal::Bool, opname::String) where {T}
     old = c.time
     new = converttimes(T, newtimes(spec, c, opname))
+    sorted = issorted(new)
+    # before the forward check, which would report a NaN as a move earlier
+    hasnan(new, sorted) && throw(
+        ArgumentError("$opname produced a NaN time; drop those rows first with \
+            `filterrows`"),
+    )
     causal && checkforward(old, new, opname)
-    issorted(new) ||
+    sorted ||
         throw(ArgumentError("$opname produced a time column that is not non-decreasing"))
     st.prevtime === nothing || st.prevtime <= first(new) ||
         throw(

@@ -38,6 +38,7 @@ Invariants, checked at construction:
 - all chunks share their column names (element types may differ;
   `DataFrame(cf)` promotes on concatenation);
 - time is non-decreasing within and across chunks;
+- a float time is never `NaN` (see "Float times");
 - all times lie in the **closed** interval `[start, stop]` (see "Interval
   semantics").
 
@@ -48,6 +49,24 @@ already guarantees the invariants (sources validate their input, transforms
 preserve order), so they keep only O(1)-per-chunk guards — cross-chunk order and
 window bounds — which still catch a misbehaving hand-rolled source. Any other
 construction site must use the validating path.
+
+#### Float times
+
+`isless` orders `NaN` after every number, `Inf` included, so `issorted` passes a
+column ending in `NaN`, while every `<`, `<=` and `>=` downstream reads it as
+unordered: a window bound skipped the whole chunk, and a clip read it as a time
+past the window and ended the source (issue #162). A float time is therefore
+refused wherever times enter the package: the file sources' shared clip
+(`clipchunk!` and the `sort` path's `gatherchunk!`), `readtable` on both its
+paths, `settime` (both variants) and the `CausalFrame` constructor, each an
+`ArgumentError` naming the source. A `Context` bound cannot be `NaN` either,
+since `start <= stop` fails. The check (`hasnan`) costs no scan where the
+column is already known non-decreasing, checked or vouched for (`checkorder =
+false`): sorted `NaN`s trail, so the last value decides. A concrete non-float
+column is never looked at. Transforms derive times only from these (`lag`
+adds an offset `widenstart` has checked), so they need no check of their own;
+a hand-rolled source is trusted, and `checkchunk` still rejects a `NaN` first
+or last time, since every comparison with it fails.
 
 Public access:
 
@@ -242,7 +261,10 @@ answer, not a slower one. DuckDB's `WHERE` also drops null times, so without
 Parquet2 raises it: error coverage, like sortedness, differs between the
 readers, but successful results do not. `OR col IS NULL` would surface them,
 but it defeats the row-group skip, making every default read ~7x slower even
-of a file with no nulls (`notes/duckdb-null-pushdown.md`).
+of a file with no nulls (`notes/duckdb-null-pushdown.md`). A `NaN` time is
+the same case: SQL orders `NaN` after every number, so the pushed-down `<` (or
+`<=`) at `stop` drops it, where Parquet2's clip raises it; the rows DuckDB returns
+are the ones Parquet2 would if it didn't.
 
 Backend selection resolves twice: eagerly at construction, so a missing backend
 is reported where the operator was typed, and again inside `run(ctx)`, so a

@@ -19,7 +19,8 @@ The constructor checks, throwing an `ArgumentError` otherwise, that every
 non-empty chunk has a `:time` column with element type `<: T`, that all
 non-empty chunks share their column names (element types may differ;
 `DataFrame(frame)` promotes them), that time is non-decreasing within and
-across chunks, and that every time lies in `[ctx.start, ctx.stop]`.
+across chunks and never `NaN`, and that every time lies in
+`[ctx.start, ctx.stop]`.
 
 The backing chunks are not part of the API. Read the data through the Tables.jl
 interface or `DataFrame(frame)`, and query it with [`context`](@ref),
@@ -41,7 +42,10 @@ struct CausalFrame{T}
                     "chunk :time column has element type $(eltype(c.time)), expected <: $T",
                 ),
             )
-            issorted(c.time) ||
+            sorted = issorted(c.time)
+            hasnan(c.time, sorted) &&
+                throw(ArgumentError("chunk :time column has NaN values"))
+            sorted ||
                 throw(ArgumentError("chunk :time column is not non-decreasing"))
             names(c) == schema ||
                 throw(ArgumentError("all chunks must share the same schema"))

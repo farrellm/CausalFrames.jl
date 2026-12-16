@@ -241,6 +241,28 @@
         end
     end
 
+    @testset "NaN times" begin
+        # isless sorts NaN last, so a trailing one passed the order check and
+        # then dropped the whole table; anywhere else it read as disorder
+        msg = "time column in table has NaN values"
+        for ts in ([1.0, 2.0, NaN], [NaN, 1.0, 2.0], [1.0, NaN, 2.0], [NaN]),
+            mk in (identity, Tables.columntable, Tables.rowtable),
+            kw in ((;), (; sort = true), (; checkorder = false))
+
+            t = mk(DataFrame(time = ts, x = eachindex(ts)))
+            # a vouched order puts a NaN only last
+            haskey(kw, :checkorder) && !isnan(last(ts)) && continue
+            @test_throws msg load(Context(-Inf, Inf), readtable(t; kw...))
+        end
+        # in a later partition, and beside missing times
+        parts = Tables.partitioner([(time = [1.0, 2.0],), (time = [3.0, NaN],)])
+        @test_throws msg load(Context(0.0, 10.0), readtable(parts))
+        withmissing = DataFrame(time = [1.0, missing, NaN], x = 1:3)
+        @test_throws msg readtable(withmissing; skipmissing = true)
+        # other time types are never scanned for it
+        @test nrow(load(Context(0, 10), readtable(DataFrame(time = [1, 2])))) == 2
+    end
+
     @testset "CausalFrame" begin
         ctx = Context(0, 10)
         src = CausalPipeline(

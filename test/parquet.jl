@@ -135,6 +135,26 @@ end
         columns = [:a, :a])
 end
 
+@testset "readparquet NaN times" begin
+    dir = mktempdir()
+    # issue #162: row group 1 ends at the NaN, which Parquet2 read as past the
+    # window, ending the source. DuckDB's pushed-down window drops it (NaN
+    # orders after every number in SQL), as it drops a null.
+    path = joinpath(dir, "nan.parquet")
+    Parquet2.writefile(path,
+        Tables.partitioner([(time = [1.0, NaN], x = [1, 2]),
+            (time = [3.0, 4.0], x = [3, 4])]); compute_statistics = ["time"])
+    ctx = Context(0.0, 10.0)
+    msg = "time column in parquet file $path has NaN values"
+    @test_throws msg load(ctx, readparquet(path; backend = :parquet2))
+    @test_throws msg load(ctx, readparquet(path; backend = :parquet2, sort = true))
+    @test DataFrame(load(ctx, readparquet(path; backend = :duckdb))).time ==
+          [1.0, 3.0, 4.0]
+    # unpushed, as through a `time` function, DuckDB reaches the clip too
+    @test_throws msg load(ctx,
+        readparquet(path; backend = :duckdb, time = r -> r.time))
+end
+
 @testset "readparquet window pushdown" begin
     dir = mktempdir()
     times = repeat(1:100, inner = 5)
