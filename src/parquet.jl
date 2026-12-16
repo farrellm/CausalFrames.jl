@@ -64,7 +64,7 @@ window.
   others are never decoded.
 - `time = nothing`: where `:time` comes from, as for `readcsv`. A `NaN` time is
   an `ArgumentError`, though DuckDB's pushed-down window skips `NaN` times
-  silently, as it skips nulls.
+  silently, as it skips nulls; a `-0.0` time is read as `0.0`.
 - `rename = nothing`: a map or a `name -> name` function applied to the column
   names before `time` is resolved, as for `readcsv`.
 - `sort = false`: stably sort the rows by time, for a file not stored in time

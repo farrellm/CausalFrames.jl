@@ -23,7 +23,11 @@ end
         DataFrame(time = [1.0, NaN]))
     @test_throws "has NaN values" CausalFrame(Context(0.0, 10.0),
         [DataFrame(time = [1.0]), DataFrame(time = [NaN, 2.0])])
-    # chunks must share a schema
+    # -0.0 is stored as +0.0, so out of isless order is still in order
+    frame = CausalFrame(Context(-1.0, 1.0),
+        [DataFrame(time = [-0.0, 0.0]), DataFrame(time = [-0.0])])
+    @test !any(signbit, DataFrame(frame).time)
+
     @test_throws ArgumentError CausalFrame(ctx,
         [DataFrame(time = [1], x = [1]), DataFrame(time = [2])])
 end

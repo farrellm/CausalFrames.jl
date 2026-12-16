@@ -38,7 +38,7 @@ Invariants, checked at construction:
 - all chunks share their column names (element types may differ;
   `DataFrame(cf)` promotes on concatenation);
 - time is non-decreasing within and across chunks;
-- a float time is never `NaN` (see "Float times");
+- a float time is never `NaN`, and never `-0.0` (see "Float times");
 - all times lie in the **closed** interval `[start, stop]` (see "Interval
   semantics").
 
@@ -67,6 +67,24 @@ column is never looked at. Transforms derive times only from these (`lag`
 adds an offset `widenstart` has checked), so they need no check of their own;
 a hand-rolled source is trusted, and `checkchunk` still rejects a `NaN` first
 or last time, since every comparison with it fails.
+
+Nor is a stored float time `-0.0`. `==` makes it `+0.0`'s equal, and the cycle
+logic (`sortcycles`, `foldcycles!`) groups times by `==`, while `isless` orders it
+first, and the clips, order checks and binary searches use `isless`. The
+mismatch let `sortcycles` emit an unsorted column, and a shared
+`summarizecycles` run merge a `-0.0` and a `+0.0` row into one at `-0.0`, which
+the later reader's clip then dropped (issue #163). Rather than move every `==`
+on times to `isequal` (which would make the two zeros different times, and
+leave the next `==` to reintroduce the bug), the same entry points rewrite
+`-0.0` as `+0.0`, and `Context` its bounds, so `==`, `isequal` and `isless`
+agree on every stored time. A column whose zeros interleave out of `isless`
+order is in order once rewritten, and is accepted. The rewrite is into a copy,
+so a caller's vector is never written, and only a column holding a `-0.0` pays
+for it; finding one (`hasnegzero`) is a binary search where the column is
+known sorted, since its `-0.0`s form one run just before any `+0.0`. Arithmetic
+on stored times cannot make a `-0.0` (`x + y` is `-0.0` only when both are), so
+transforms need no rewrite; a hand-rolled source emitting `-0.0` is not
+corrected and must not.
 
 Public access:
 

@@ -700,6 +700,18 @@ end
     end
 end
 
+@testset "readcsv signed zero times" begin
+    # issue #163: -0.0 is read as +0.0, in every chunk and under a sort
+    path = joinpath(mktempdir(), "zeros.csv")
+    write(path, "time,x\n-1.0,1\n-0.0,2\n0.0,3\n-0.0,4\n1.0,5\n")
+    types = Dict(:time => Float64, :x => Int)
+    for kw in ((;), (; chunkbytes = 8), (; sort = true), (; sort = true, chunkbytes = 8))
+        df = DataFrame(load(Context(0.0, 2.0), readcsv(path; types, kw...)))
+        @test df.x == [2, 3, 4, 5]
+        @test !any(signbit, df.time)
+    end
+end
+
 @testset "readcsv skipmissing" begin
     dir = mktempdir()
     it = Dict(:time => Int, :x => Int)
@@ -1065,6 +1077,13 @@ end
         src |> settime(r -> r.time > 1 ? missing : r.time))
     # and the named column must exist
     @test_throws ArgumentError load(ctx, src |> settime(:nope))
+    # a -0.0 new time is stored as +0.0, and kept by a window starting there
+    zsrc = readtable(DataFrame(time = [-1.0, 0.0, 0.0], x = [1, 2, 3]))
+    for op in (settime, CausalFrames.Acausal.settime)
+        got = DataFrame(load(Context(0.0, 1.0),
+            zsrc |> op(r -> r.x == 2 ? -0.0 : r.time)))
+        @test got.x == [2, 3] && !any(signbit, got.time)
+    end
     # a NaN new time, which isless would sort last, wherever it falls
     fctx = Context(0.0, 10.0)
     fsrc = readtable(DataFrame(time = [1.0, 2.0, 3.0]))

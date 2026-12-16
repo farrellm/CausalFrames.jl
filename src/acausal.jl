@@ -190,7 +190,8 @@ leadcontext(ctx::Context, offset) =
 **Acausal.** The permissive [`settime`](@ref CausalFrames.settime): the same
 `spec`, conversion and clip to `[start, stop)`, but rows may move earlier. The
 new time column must still be non-decreasing within and across chunks, and
-neither textual, `missing` nor `NaN` (an `ArgumentError` otherwise).
+neither textual, `missing` nor `NaN` (an `ArgumentError` otherwise); a `-0.0`
+becomes `0.0`.
 
 Not exported even from `Acausal`, so that `using CausalFrames.Acausal` leaves
 the causal `settime` unambiguous; call it as `CausalFrames.Acausal.settime`.

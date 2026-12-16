@@ -155,6 +155,17 @@ end
         readparquet(path; backend = :duckdb, time = r -> r.time))
 end
 
+@testset "readparquet signed zero times" begin
+    # issue #163: -0.0 is read as +0.0 through either backend
+    path = writeparquetfile(joinpath(mktempdir(), "zeros.parquet"),
+        DataFrame(time = [-1.0, -0.0, 0.0, 1.0], x = 1:4))
+    for backend in (:duckdb, :parquet2), sort in (false, true)
+        df = DataFrame(load(Context(0.0, 2.0), readparquet(path; backend, sort)))
+        @test df.x == [2, 3, 4]
+        @test !any(signbit, df.time)
+    end
+end
+
 @testset "readparquet window pushdown" begin
     dir = mktempdir()
     times = repeat(1:100, inner = 5)

@@ -515,6 +515,7 @@ end
         sorted in (true, false)
 
         JET.@test_opt CausalFrames.hasnan(v, sorted)
+        JET.@test_opt CausalFrames.hasnegzero(v, sorted)
     end
     JET.@test_opt CausalFrames.copytimes(Float64, [1, 2, 3], 1:2)
     JET.@test_opt CausalFrames.copytimes(Int, [1, 2, 3], [3, 1])

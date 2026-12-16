@@ -11,7 +11,7 @@ The time window a `CausalPipeline` is evaluated over.
 #### Arguments
 - `start`, `stop`: the window bounds, promoted to a common time type `T`. Any
   ordered type works (`DateTime`, `Int`, `Float64`, …); `start <= stop` is
-  required.
+  required, so neither may be `NaN`. A `-0.0` bound is stored as `0.0`.
 
 Sources clip their output to the half-open interval `[start, stop)`. A loaded
 `CausalFrame` may also hold rows at `stop`, since some transforms (such
@@ -41,7 +41,7 @@ non-empty chunk has a `:time` column with element type `<: T`, that all
 non-empty chunks share their column names (element types may differ;
 `DataFrame(frame)` promotes them), that time is non-decreasing within and
 across chunks and never `NaN`, and that every time lies in
-`[ctx.start, ctx.stop]`.
+`[ctx.start, ctx.stop]`. A `-0.0` time is rewritten as `0.0`, in a new column.
 
 The backing chunks are not part of the API. Read the data through the Tables.jl
 interface or `DataFrame(frame)`, and query it with `context`,

@@ -108,6 +108,10 @@ function clipchunk!(clip::SourceClip{T}, df::DataFrame) where {T}
     times = present === nothing ? df.time : view(df.time, present)
     sorted = issorted(times)
     hasnan(times, sorted) && throw(ArgumentError(nantime(what, path)))
+    if normzerotimes!(df, present, sorted)
+        times = present === nothing ? df.time : view(df.time, present)
+        sorted = sorted || issorted(times)
+    end
     sorted || throw(ArgumentError(unordered(what, path)))
     if !isempty(times)
         clip.prevtime !== nothing && first(times) < clip.prevtime &&
@@ -164,9 +168,11 @@ end
 # file is exhausted.
 function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
     present = resolvechunk!(clip, df)
-    # The window scan would drop a NaN time silently, so it is refused first.
+    # The window scan would drop a NaN time silently, so it is refused first,
+    # and -0.0 is rewritten before the sort would order it ahead of +0.0.
     hasnan(present === nothing ? df.time : view(df.time, present), false) &&
         throw(ArgumentError(nantime(clip.what, clip.path)))
+    normzerotimes!(df, present, false)
     closed, start, stop = clip.closed, clip.start, clip.stop
     rows =
         present === nothing ? windowrows(df.time, closed, start, stop) :
@@ -177,6 +183,18 @@ function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
         push!(kept, df[rows, :])
     end
     return nothing
+end
+
+# Rewrite `df`'s -0.0 times as +0.0 (`hasnegzero`), as a fresh column, so a
+# caller's vector is never written; `present` indexes its rows with a time, and
+# `sorted` says whether those are non-decreasing. Whether it rewrote: -0.0 and
+# +0.0 out of `isless` order are then in order, so an unsorted caller checks
+# again.
+function normzerotimes!(df::DataFrame, present, sorted::Bool)
+    hasnegzero(present === nothing ? df.time : view(df.time, present), sorted) ||
+        return false
+    df[!, :time] = normzeros(df.time)
+    return true
 end
 
 # Function barrier, typed on the raw time vector: the indices of the rows in

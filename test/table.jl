@@ -263,6 +263,50 @@
         @test nrow(load(Context(0, 10), readtable(DataFrame(time = [1, 2])))) == 2
     end
 
+    @testset "signed zero times" begin
+        # issue #163: -0.0 is read as +0.0, so `==` (the cycle folds) and
+        # `isless` (the clips and order checks) agree on every stored time
+        unsigned(v) = !any(t -> iszero(t) && signbit(t), v)
+        src = DataFrame(time = [-0.0, 0.0, 1.0], x = [2, 1, 0])
+        for t in (src, Tables.columntable(src), Tables.rowtable(src))
+            out = DataFrame(load(Context(-1.0, 2.0), readtable(t) |> sortcycles(:x)))
+            @test out.time == [0.0, 0.0, 1.0] && unsigned(out.time)
+            @test out.x == [1, 2, 0]
+            # a window starting at +0.0 keeps the -0.0 row
+            @test DataFrame(load(Context(0.0, 2.0), readtable(t))).x == [2, 1, 0]
+            # out of isless order, but in order as numbers; a sort keeps the
+            # rows' order
+            ties = (time = [1.0, 0.0, -0.0, 0.0], x = [1, 2, 3, 4])
+            t2 =
+                t isa DataFrame ? DataFrame(ties) :
+                t isa NamedTuple ? ties : Tables.rowtable(ties)
+            @test_throws ArgumentError readtable(t2) |> load(Context(-1.0, 2.0))
+            got = DataFrame(load(Context(-1.0, 2.0), readtable(t2; sort = true)))
+            @test got.x == [2, 3, 4, 1] && unsigned(got.time)
+            t3 =
+                t isa DataFrame ? DataFrame(ties)[2:4, :] :
+                t isa NamedTuple ? map(c -> c[2:4], ties) : Tables.rowtable(ties)[2:4]
+            @test DataFrame(load(Context(-1.0, 2.0), readtable(t3))).x == [2, 3, 4]
+        end
+        # the caller's vector is never rewritten
+        @test signbit(first(src.time))
+        # split into partitions, the cycle closes as in a single read
+        parts = Tables.partitioner([(time = [-0.0], x = [5]),
+            (time = [0.0, 0.0], x = [4, 3]), (time = [-0.0, 1.0], x = [2, 1])])
+        single = readtable(DataFrame(time = [-0.0, 0.0, 0.0, 0.0, 1.0], x = 5:-1:1))
+        @test DataFrame(load(Context(-1.0, 2.0), readtable(parts) |> sortcycles(:x))) ==
+              DataFrame(load(Context(-1.0, 2.0), single |> sortcycles(:x)))
+        # a shared run and an isolated one agree (the startfree promise)
+        pipe =
+            readtable(DataFrame(time = [-0.0, 0.0], x = [10, 20])) |>
+            summarizecycles(Sum(:x))
+        roll = addrollingcolumns((w = 1.0,), Sum(:x_sum))
+        ctx = Context(0.0, 1.0)
+        @test DataFrame(load(ctx, pipe)).x_sum == [30]
+        @test DataFrame(load(ctx, pipe |> roll)) ==
+              DataFrame(load(ctx, pipe |> sharing(false) |> roll))
+    end
+
     @testset "CausalFrame" begin
         ctx = Context(0, 10)
         src = CausalPipeline(

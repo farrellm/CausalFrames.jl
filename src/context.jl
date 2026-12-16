@@ -6,7 +6,7 @@ The time window a [`CausalPipeline`](@ref) is evaluated over.
 # Arguments
 - `start`, `stop`: the window bounds, promoted to a common time type `T`. Any
   ordered type works (`DateTime`, `Int`, `Float64`, …); `start <= stop` is
-  required.
+  required, so neither may be `NaN`. A `-0.0` bound is stored as `0.0`.
 
 Sources clip their output to the half-open interval `[start, stop)`. A loaded
 [`CausalFrame`](@ref) may also hold rows at `stop`, since some transforms (such
@@ -18,7 +18,8 @@ struct Context{T}
     function Context{T}(start, stop) where {T}
         start <= stop ||
             throw(ArgumentError("Context start ($start) must be <= stop ($stop)"))
-        return new{T}(start, stop)
+        # -0.0 as +0.0, as every stored time is (see `hasnegzero`)
+        return new{T}(normzero(convert(T, start)), normzero(convert(T, stop)))
     end
 end
 
@@ -48,6 +49,27 @@ function hasnan(times::AbstractVector, sorted::Bool)
     return any(isnantime, times)
 end
 isnantime(x) = x isa AbstractFloat && isnan(x)
+
+# Nor is a stored float time ever -0.0: `==` makes it +0.0's equal, which the
+# cycle folds rely on, while `isless` orders it first, which the window clips
+# and order checks rely on (issue #163). The same entry points rewrite it as
+# +0.0, so all three agree on every stored time. `hasnegzero` finds one as
+# `hasnan` finds a NaN: in a sorted concrete float column the -0.0s form one
+# run, just before any +0.0, so a binary search decides. `normzeros` rewrites
+# into a copy, which only a column holding one pays for.
+function hasnegzero(times::AbstractVector, sorted::Bool)
+    S = nonmissingtype(eltype(times))
+    S <: AbstractFloat || !isconcretetype(S) || return false
+    isempty(times) && return false
+    if sorted && isconcretetype(S)
+        i = searchsortedfirst(times, -zero(S))
+        return i <= lastindex(times) && isnegzero(times[i])
+    end
+    return any(isnegzero, times)
+end
+isnegzero(x) = x isa AbstractFloat && iszero(x) && signbit(x)
+normzero(x) = x isa AbstractFloat && iszero(x) ? zero(x) : x
+normzeros(times::AbstractVector) = replace!(normzero, collect(times))
 
 # Eager checks of an integer argument; `what` names the operator and argument.
 checkpositive(n::Integer, what::String) =

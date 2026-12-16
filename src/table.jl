@@ -31,7 +31,8 @@ in the window are copied.
 - `columns = nothing`: the columns to read, as for [`readcsv`](@ref); the
   others are never copied.
 - `time = nothing`: where `:time` comes from, as for `readcsv`. A textual time
-  column is an `ArgumentError`, as is a `NaN` time.
+  column is an `ArgumentError`, as is a `NaN` time; a `-0.0` time is read as
+  `0.0`.
 - `checkorder = true`: check that time is non-decreasing. With `false` the
   caller vouches for the order, and an unsorted table gives wrong results rather
   than an error.
@@ -119,6 +120,10 @@ function readtable(df::AbstractDataFrame; columns = nothing, time = nothing,
     # without `sort` or `checkorder`, the caller vouches for the order
     sorted = !(sort || checkorder) || issorted(times)
     hasnan(times, sorted) && throw(ArgumentError(nantime("table", "")))
+    if normzerotimes!(wrapped, nothing, sorted)    # never the caller's vector
+        times = wrapped.time
+        sorted = sorted || issorted(times)
+    end
     if !sorted
         sort || throw(ArgumentError(unordered("table", "")))
         wrapped = wrapped[stableperm(times), :]
@@ -203,6 +208,11 @@ function tablechunk!(p::TableProducer{T}, @nospecialize(part)) where {T}
     # without `sort` or `checkorder`, the caller vouches for the order
     sorted = !(p.sort || p.checkorder) || issorted(pt)
     hasnan(pt, sorted) && throw(ArgumentError(nantime("table", "")))
+    if hasnegzero(pt, sorted)    # a copy, never the caller's vector
+        times = normzeros(times)
+        pt = present === nothing ? times : view(times, present)
+        sorted = sorted || issorted(pt)
+    end
     kept, sawstop, p.prevtime =
         tablerows(pt, sorted, p.checkorder, p.sort, p.closed, p.prevtime,
             p.start, p.stop)
