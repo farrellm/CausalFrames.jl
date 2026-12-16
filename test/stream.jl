@@ -34,6 +34,14 @@
     it = stream(Context(0, 10), p)
     @test pulled[] == 0
 
+    # a chunk past stop is caught before the chunk ahead of it is yielded,
+    # not only once it is the last (issue #165)
+    past = CausalPipeline(
+        _ -> [DataFrame(time = [1]), DataFrame(time = [20]),
+            DataFrame(time = [30])],
+    )
+    @test_throws "chunk times must lie in [0, 10]" iterate(stream(Context(0, 10), past))
+
     # cross-chunk time disorder is caught while streaming and by load
     disorder = CausalPipeline(ctx ->
         [DataFrame(time = [4, 5]), DataFrame(time = [3])])
