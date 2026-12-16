@@ -27,6 +27,10 @@ end
     frame = CausalFrame(Context(-1.0, 1.0),
         [DataFrame(time = [-0.0, 0.0]), DataFrame(time = [-0.0])])
     @test !any(signbit, DataFrame(frame).time)
+    # into a new column, leaving the caller's DataFrame as it was
+    mine = DataFrame(time = [-0.0, 1.0])
+    CausalFrame(Context(-1.0, 1.0), mine)
+    @test signbit(first(mine.time))
 
     @test_throws ArgumentError CausalFrame(ctx,
         [DataFrame(time = [1], x = [1]), DataFrame(time = [2])])

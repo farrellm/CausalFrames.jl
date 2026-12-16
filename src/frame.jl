@@ -34,7 +34,7 @@ struct CausalFrame{T}
         kept = DataFrame[c for c in chunks if nrow(c) > 0]
         schema = isempty(kept) ? String[] : names(first(kept))
         prev = nothing
-        for c in kept
+        for (i, c) in enumerate(kept)
             "time" in names(c) ||
                 throw(ArgumentError("every chunk must have a :time column"))
             eltype(c.time) <: T || throw(
@@ -45,7 +45,12 @@ struct CausalFrame{T}
             sorted = issorted(c.time)
             hasnan(c.time, sorted) &&
                 throw(ArgumentError("chunk :time column has NaN values"))
-            normzerotimes!(c, nothing, sorted) && (sorted = sorted || issorted(c.time))
+            if hasnegzero(c.time, sorted)
+                # into a private index, so the caller's DataFrame keeps its column
+                c = kept[i] = DataFrame(c; copycols = false)
+                c[!, :time] = normzeros(c.time)
+                sorted = sorted || issorted(c.time)
+            end
             sorted ||
                 throw(ArgumentError("chunk :time column is not non-decreasing"))
             names(c) == schema ||

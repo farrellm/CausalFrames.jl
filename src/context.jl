@@ -54,16 +54,20 @@ isnantime(x) = x isa AbstractFloat && isnan(x)
 # cycle folds rely on, while `isless` orders it first, which the window clips
 # and order checks rely on (issue #163). The same entry points rewrite it as
 # +0.0, so all three agree on every stored time. `hasnegzero` finds one as
-# `hasnan` finds a NaN: in a sorted concrete float column the -0.0s form one
-# run, just before any +0.0, so a binary search decides. `normzeros` rewrites
-# into a copy, which only a column holding one pays for.
+# `hasnan` finds a NaN: in a sorted concrete float column the zeros of both
+# signs form one run, which two binary searches find, and only that run is
+# scanned. The run is not assumed to hold its -0.0s first: a vouched-for
+# column (`checkorder = false`) may be sorted as numbers, its zeros
+# interleaved. `normzeros` rewrites into a copy, which only a column holding
+# one pays for.
 function hasnegzero(times::AbstractVector, sorted::Bool)
     S = nonmissingtype(eltype(times))
     S <: AbstractFloat || !isconcretetype(S) || return false
     isempty(times) && return false
     if sorted && isconcretetype(S)
-        i = searchsortedfirst(times, -zero(S))
-        return i <= lastindex(times) && isnegzero(times[i])
+        lo = searchsortedfirst(times, -zero(S))
+        hi = searchsortedlast(times, zero(S))
+        return any(isnegzero, view(times, lo:hi))
     end
     return any(isnegzero, times)
 end

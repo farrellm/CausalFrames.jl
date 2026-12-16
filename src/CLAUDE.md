@@ -108,7 +108,7 @@ design rationale and performance constraints behind each module.
     (`resolvechunk!` — rename, keep `columns`, resolve `:time`, missing times
     via `table.jl`'s `presentrows`, shared with `gatherchunk!` — then
     sortedness, `NaN` and `-0.0` (`normzerotimes!`, shared with
-    `readtable`'s DataFrame path and the `CausalFrame` constructor), clip,
+    `readtable`'s DataFrame path), clip,
     convert; `gatherchunk!` scans for both itself, since its window scan would
     drop a `NaN` silently and its sort would order `-0.0` first). `readscolumn` is the one predicate every
     reader pushes `columns` down by (through `keptfilecolumns`, the one carrier

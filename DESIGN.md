@@ -78,10 +78,13 @@ on times to `isequal` (which would make the two zeros different times, and
 leave the next `==` to reintroduce the bug), the same entry points rewrite
 `-0.0` as `+0.0`, and `Context` its bounds, so `==`, `isequal` and `isless`
 agree on every stored time. A column whose zeros interleave out of `isless`
-order is in order once rewritten, and is accepted. The rewrite is into a copy,
-so a caller's vector is never written, and only a column holding a `-0.0` pays
-for it; finding one (`hasnegzero`) is a binary search where the column is
-known sorted, since its `-0.0`s form one run just before any `+0.0`. Arithmetic
+order is in order once rewritten, and is accepted. The rewrite is into a copy
+(and, in the `CausalFrame` constructor, a private index), so neither a caller's
+vector nor its DataFrame is ever written, and only a column holding a `-0.0`
+pays for it; finding one (`hasnegzero`) is a binary search where the column is
+known sorted, for the run its zeros of both signs form, then a scan of that run
+alone: a vouched-for column (`checkorder = false`) may be sorted only as
+numbers, its zeros interleaved. Arithmetic
 on stored times cannot make a `-0.0` (`x + y` is `-0.0` only when both are), so
 transforms need no rewrite; a hand-rolled source emitting `-0.0` is not
 corrected and must not.

@@ -290,6 +290,12 @@
         end
         # the caller's vector is never rewritten
         @test signbit(first(src.time))
+        # a vouched order may interleave the zeros, which are still found
+        vouched = (time = [-1.0, 0.0, -0.0, 1.0], x = 1:4)
+        for t in (DataFrame(vouched), vouched)
+            got = DataFrame(load(Context(-1.0, 2.0), readtable(t; checkorder = false)))
+            @test got.x == 1:4 && unsigned(got.time)
+        end
         # split into partitions, the cycle closes as in a single read
         parts = Tables.partitioner([(time = [-0.0], x = [5]),
             (time = [0.0, 0.0], x = [4, 3]), (time = [-0.0, 1.0], x = [2, 1])])
