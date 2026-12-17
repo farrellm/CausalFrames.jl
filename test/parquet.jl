@@ -164,6 +164,14 @@ end
         @test df.x == [2, 3, 4]
         @test !any(signbit, df.time)
     end
+    # nor does rounding to the context's type leave one
+    path = writeparquetfile(joinpath(mktempdir(), "tiny.parquet"),
+        DataFrame(time = [-1e-60, 0.0], x = 1:2))
+    for backend in (:duckdb, :parquet2), sort in (false, true)
+        df = DataFrame(
+            load(Context(-1.0f0, 2.0f0), readparquet(path; backend, sort)))
+        @test df.x == [1, 2] && !any(signbit, df.time)
+    end
 end
 
 @testset "readparquet window pushdown" begin

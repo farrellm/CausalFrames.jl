@@ -11,7 +11,8 @@ design rationale and performance constraints behind each module.
   `timefault`/`normzeros`, every entry point's refusal of a `NaN` float time
   and rewrite of `-0.0` as `+0.0` (DESIGN.md's "Float times"): one barrier
   per chunk, O(log n) on a column known sorted, a single fused scan
-  otherwise; and the
+  otherwise (`storetimes` repeats the rewrite after a narrowing conversion to
+  the context's time type, which can round to `-0.0`); and the
   internal chunk protocol (`ChunkSource`, `chunkmap`): a single-pass lazy
   iterator of non-empty DataFrame chunks whose consumers own what they're
   given. Empty chunks are filtered out here, so downstream code may assume a

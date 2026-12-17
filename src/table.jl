@@ -280,7 +280,8 @@ end
 
 # The kept times, copied and converted to the context's time type in one pass.
 copytimes(::Type{T}, times::AbstractVector, rows) where {T} =
-    copyto!(Vector{T}(undef, length(rows)), view(times, rows))
+    roundedzeros!(copyto!(Vector{T}(undef, length(rows)), view(times, rows)),
+        eltype(times))
 
 # The chunk, in the table's column order: `timecol` where its source column
 # stood (appended when a function produced it and there is no `:time`), every
@@ -362,6 +363,6 @@ function clipframechunk(c::DataFrame, start::T, stop::T, closed::Bool,
     hi < lo && return nothing
     out = share && lo == 1 && hi == nrow(c) ? DataFrame(c; copycols = false) :
           c[lo:hi, :]
-    eltype(out.time) <: T || (out[!, :time] = convert(Vector{T}, out.time))
+    eltype(out.time) <: T || (out[!, :time] = storetimes(T, out.time))
     return out
 end

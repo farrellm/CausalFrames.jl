@@ -290,6 +290,16 @@
         end
         # the caller's vector is never rewritten
         @test signbit(first(src.time))
+        # a tiny negative time rounds to -0.0 in a narrower context type
+        tiny = DataFrame(time = [-1e-60, 0.0, 1.0], x = [2, 1, 0])
+        narrow = Context(-1.0f0, 2.0f0)
+        wide = load(Context(-1.0, 2.0), readtable(tiny))
+        for src in (readtable(tiny), readtable(Tables.columntable(tiny)),
+            readtable(wide; checkcontext = false))
+
+            got = DataFrame(load(narrow, src |> sortcycles(:x)))
+            @test got.x == [1, 2, 0] && unsigned(got.time) && issorted(got.time)
+        end
         # a vouched order may interleave the zeros, which are still found
         vouched = (time = [-1.0, 0.0, -0.0, 1.0], x = 1:4)
         for t in (DataFrame(vouched), vouched)

@@ -710,6 +710,12 @@ end
         @test df.x == [2, 3, 4, 5]
         @test !any(signbit, df.time)
     end
+    # nor does rounding to the context's type leave one
+    write(path, "time,x\n-1e-60,1\n0.0,2\n")
+    for sort in (false, true)
+        df = DataFrame(load(Context(-1.0f0, 2.0f0), readcsv(path; types, sort)))
+        @test df.x == [1, 2] && !any(signbit, df.time)
+    end
 end
 
 @testset "readcsv skipmissing" begin

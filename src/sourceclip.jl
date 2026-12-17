@@ -127,7 +127,7 @@ function clipchunk!(clip::SourceClip{T}, df::DataFrame) where {T}
     clipped =
         present !== nothing ? df[present[lo:hi], :] :
         lo == 1 && hi == nrow(df) ? df : df[lo:hi, :]
-    clipped[!, :time] = convert(Vector{T}, clipped.time)
+    clipped[!, :time] = storetimes(T, clipped.time)
     return clipped
 end
 
@@ -201,7 +201,7 @@ function sortgathered(kept::Vector{DataFrame}, ::Type{T}) where {T}
     isempty(kept) && return nothing
     df = vcatowned(kept)
     issorted(df.time) || (df = df[stableperm(df.time), :])
-    df[!, :time] = convert(Vector{T}, df.time)
+    df[!, :time] = storetimes(T, df.time)
     return df
 end
 

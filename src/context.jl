@@ -68,6 +68,15 @@ normzero(x) = x isa AbstractFloat && iszero(x) ? zero(x) : x
 # which would narrow a `Union{Missing,Float64}` column holding no `missing`
 normzeros(times::AbstractVector) = replace!(normzero, collect(times))
 
+# Checked times in the context's time type. A narrowing conversion may round a
+# tiny negative time to -0.0 (`Float32(-1e-60)`), after `timefault` has looked,
+# so a float column that changed type, which is fresh, is rewritten again.
+storetimes(::Type{T}, times::AbstractVector) where {T} =
+    roundedzeros!(convert(Vector{T}, times), eltype(times))
+roundedzeros!(out::Vector{T}, ::Type{S}) where {T,S} =
+    T <: AbstractFloat && !(nonmissingtype(S) <: Union{T,Integer}) ?
+    replace!(normzero, out) : out
+
 # Eager checks of an integer argument; `what` names the operator and argument.
 checkpositive(n::Integer, what::String) =
     n > 0 || throw(ArgumentError("$what must be positive, got $n"))

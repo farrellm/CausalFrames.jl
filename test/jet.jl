@@ -518,6 +518,7 @@ end
     end
     JET.@test_opt CausalFrames.copytimes(Float64, [1, 2, 3], 1:2)
     JET.@test_opt CausalFrames.copytimes(Int, [1, 2, 3], [3, 1])
+    JET.@test_opt CausalFrames.storetimes(Float32, [1.0, 2.0])
 end
 
 @testset "merge winner selection" begin
