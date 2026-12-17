@@ -64,7 +64,8 @@ end
 @inline isnanvalue(x::AbstractFloat) = isnan(x)
 isnegzero(x) = x isa AbstractFloat && iszero(x) && signbit(x)
 normzero(x) = x isa AbstractFloat && iszero(x) ? zero(x) : x
-# a copy with -0.0 as +0.0, so a caller's vector is never written
+# a copy with -0.0 as +0.0, so a caller's vector is never written; not `map`,
+# which would narrow a `Union{Missing,Float64}` column holding no `missing`
 normzeros(times::AbstractVector) = replace!(normzero, collect(times))
 
 # Eager checks of an integer argument; `what` names the operator and argument.

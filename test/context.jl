@@ -13,4 +13,9 @@
     @test !signbit(Context(-0.0, 1.0).start)
     @test !signbit(Context(-1.0, -0.0).stop)
     @test !signbit(Context{Float32}(-0.0, 0).start)
+    # an abstract time column, sorted, is scanned: `-zero(Real)` can't bound
+    # a search for its zeros
+    @test CausalFrames.timefault(Real[-1, -0.0, 1], true) == CausalFrames.NEGZEROTIME
+    @test CausalFrames.timefault(Real[-1, 0, 1, NaN], true) == CausalFrames.NANTIME
+    @test CausalFrames.timefault(Real[-1, 0, 1], true) == CausalFrames.CLEANTIMES
 end
