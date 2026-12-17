@@ -405,7 +405,11 @@ design rationale and performance constraints behind each module.
     TA-Lib's cost. It deliberately does not read `SortedValues`, whose
     insert/delete cost twice the whole indicator at short windows (DESIGN.md
     has the numbers). Its value is borrowed and `combine!` swaps a scratch
-    vector, as for `SortedValues`
+    vector, as for `SortedValues`. A Union or abstract column need have no
+    `zero`, so its scan starts from the first value and its type comes from
+    `promote_op` (`absdevany`, issue #164); a NaN counted there (and in
+    `Quantile`) is reported as the column's first float member's NaN, or
+    `Float64`'s for an abstract column (`nanof`)
   - row terms (`name => f`, a `ColumnSpec`) are virtual input columns, not a
     summarizer feature: a constructor builds the summarizer over `name` and
     hands the specs to `withterms`, which wraps it in the inert `Termed`

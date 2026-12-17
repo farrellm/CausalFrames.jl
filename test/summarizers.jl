@@ -2934,6 +2934,56 @@ end
     @test all(i -> got[i] ≈ mad(ys[max(1, i-2):i]), eachindex(ys))
 end
 
+@testset "order statistics count a NaN in a non-float column (issue #164)" begin
+    # NaNs are counted per value, so a Union or abstract column holding one
+    # reported it through a NaN of the column's own type, which only a float
+    # type has: it threw instead
+    ss = [Quantile(:x, 0.75; interpolation = :nearestrank), Quantile(:x, [0.25, 0.5]),
+        Median(:x), MeanAbsDev(:x)]
+    for (T, F) in ((Union{Int,Float64}, Float64), (Union{Int,Float32}, Float32),
+        (Real, Float64), (Any, Float64))
+        df = DataFrame(time = 1:4, x = T[1, F(NaN), 2, 4])
+        got = DataFrame(
+            load(Context(1, 5),
+                readtable(df) |> addrollingcolumns((w = Bars(2),), ss)),
+        )
+        for c in (:w_x_quantile_75, :w_x_quantile_25, :w_x_quantile_50, :w_x_median,
+            :w_x_meanabsdev)
+            @test all(v -> v isa AbstractFloat && isnan(v), got[2:3, c])
+        end
+        # nearest rank keeps the column's own type, so its NaN is the float member's
+        @test all(v -> v isa F, got.w_x_quantile_75[2:3])
+        # the order statistics recover once the NaN leaves, as for a float column
+        # (MeanAbsDev does not yet: its Mean over a non-float column is a plain
+        # sum, which keeps the NaN after eviction)
+        @test got.w_x_median[4] == 3 && got.w_x_quantile_75[4] == 4
+    end
+    # a Union or abstract column need have no `zero` for MeanAbsDev's scan
+    for T in (Union{Int,Float32}, Real, Any)
+        df = DataFrame(time = 1:5, x = T[1, 2.5f0, 4, 3, 8])
+        got = DataFrame(
+            load(Context(1, 6),
+                readtable(df) |> addrollingcolumns((w = Bars(3),), MeanAbsDev(:x))),
+        )
+        want = DataFrame(
+            load(Context(1, 6),
+                readtable(DataFrame(time = 1:5, x = Float64.(df.x))) |>
+                addrollingcolumns((w = Bars(3),), MeanAbsDev(:x))),
+        )
+        @test all(ismissing, got.w_x_meanabsdev[1:2])
+        @test got.w_x_meanabsdev[3:5] ≈ want.w_x_meanabsdev[3:5]
+    end
+    # the throw names the summarizer: unreachable, since a column admitting
+    # no float counts no NaN
+    @test_throws ArgumentError(
+        "MeanAbsDev: a NaN was counted in a column without one",
+    ) CausalFrames.nanof(Int, "MeanAbsDev")
+    for (V, F) in ((Float32, Float32), (Union{Int,Float32}, Float32),
+        (Union{Missing,Int,Float16}, Float16), (Real, Float64), (Any, Float64))
+        @test @inferred(CausalFrames.nanof(V, "Quantile")) isa F
+    end
+end
+
 @testset "WindowValues" begin
     WV = CausalFrames.WindowValues
     fold(s, intypes, xs) = foldl(xs; init = CausalFrames.fresh(s, intypes)) do st, x
