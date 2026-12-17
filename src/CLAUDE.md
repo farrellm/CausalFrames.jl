@@ -7,12 +7,11 @@ design rationale and performance constraints behind each module.
   evaluation window, with `widenstart`, which every operator reading before
   `start` (a tolerance, a look-back) uses to widen and validate it, its mirror
   `widenstop` for the acausal operators reading past `stop`, the shared
-  integer-argument checks `checkpositive`/`checknonnegative`, and `hasnan`
-  and `hasnegzero`/`normzeros`, every entry point's refusal of a `NaN` float
-  time and rewrite of `-0.0` as `+0.0` (DESIGN.md's "Float times"; `Context`
-  rewrites its bounds too): given whether the column is known sorted, they
-  read the last value and binary-search for the zeros, so the sources pay no
-  extra scan, and only a column holding a `-0.0` is copied; and the
+  integer-argument checks `checkpositive`/`checknonnegative`, and
+  `timefault`/`normzeros`, every entry point's refusal of a `NaN` float time
+  and rewrite of `-0.0` as `+0.0` (DESIGN.md's "Float times"): one barrier
+  per chunk, O(log n) on a column known sorted, a single fused scan
+  otherwise; and the
   internal chunk protocol (`ChunkSource`, `chunkmap`): a single-pass lazy
   iterator of non-empty DataFrame chunks whose consumers own what they're
   given. Empty chunks are filtered out here, so downstream code may assume a
@@ -107,10 +106,9 @@ design rationale and performance constraints behind each module.
     clip options, window, carried `prevtime` and `done` flag), `clipchunk!`
     (`resolvechunk!` — rename, keep `columns`, resolve `:time`, missing times
     via `table.jl`'s `presentrows`, shared with `gatherchunk!` — then
-    sortedness, `NaN` and `-0.0` (`normzerotimes!`, shared with
-    `readtable`'s DataFrame path), clip,
-    convert; `gatherchunk!` scans for both itself, since its window scan would
-    drop a `NaN` silently and its sort would order `-0.0` first). `readscolumn` is the one predicate every
+    sortedness, `NaN` and `-0.0` (`timefault`), clip, convert;
+    `gatherchunk!` checks both too, since its window scan would drop a `NaN`
+    silently and its sort would order `-0.0` first). `readscolumn` is the one predicate every
     reader pushes `columns` down by (through `keptfilecolumns`, the one carrier
     rule; CSV.jl's `select` is that list over the header, read first), over
     `keepscolumn`, which `readtable` shares, and `keepcolumns!` holds each

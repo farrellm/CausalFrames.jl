@@ -510,12 +510,11 @@ end
     JET.@test_opt CausalFrames.presentrows([1, missing, 3], true, "table", "")
     JET.@test_opt CausalFrames.presentrows([1, 2, 3], false, "CSV file", "x.csv")
     JET.@test_opt CausalFrames.windowbounds([1, 2, 3], true, 1, 3)
-    # the NaN check every float time column passes where it enters
+    # the NaN and -0.0 check every float time column passes where it enters
     for v in ([1.0, NaN], [1, 2], view(Union{Missing,Float32}[1, missing], [1])),
         sorted in (true, false)
 
-        JET.@test_opt CausalFrames.hasnan(v, sorted)
-        JET.@test_opt CausalFrames.hasnegzero(v, sorted)
+        JET.@test_opt CausalFrames.timefault(v, sorted)
     end
     JET.@test_opt CausalFrames.copytimes(Float64, [1, 2, 3], 1:2)
     JET.@test_opt CausalFrames.copytimes(Int, [1, 2, 3], [3, 1])

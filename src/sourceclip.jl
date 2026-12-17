@@ -105,11 +105,13 @@ function clipchunk!(clip::SourceClip{T}, df::DataFrame) where {T}
     # Missing rows are excluded through the row index rather than deleted
     # first, so the chunk is copied once.
     present = resolvechunk!(clip, df)
-    times = present === nothing ? df.time : view(df.time, present)
+    times = presentview(df.time, present)
     sorted = issorted(times)
-    hasnan(times, sorted) && throw(ArgumentError(nantime(what, path)))
-    if normzerotimes!(df, present, sorted)
-        times = present === nothing ? df.time : view(df.time, present)
+    fault = timefault(times, sorted)
+    fault == NANTIME && throw(ArgumentError(nantime(what, path)))
+    if fault == NEGZEROTIME
+        df[!, :time] = normzeros(df.time)
+        times = presentview(df.time, present)
         sorted = sorted || issorted(times)
     end
     sorted || throw(ArgumentError(unordered(what, path)))
@@ -170,13 +172,12 @@ function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
     present = resolvechunk!(clip, df)
     # The window scan would drop a NaN time silently, so it is refused first,
     # and -0.0 is rewritten before the sort would order it ahead of +0.0.
-    hasnan(present === nothing ? df.time : view(df.time, present), false) &&
-        throw(ArgumentError(nantime(clip.what, clip.path)))
-    normzerotimes!(df, present, false)
+    fault = timefault(presentview(df.time, present), false)
+    fault == NANTIME && throw(ArgumentError(nantime(clip.what, clip.path)))
+    fault == NEGZEROTIME && (df[!, :time] = normzeros(df.time))
     closed, start, stop = clip.closed, clip.start, clip.stop
-    rows =
-        present === nothing ? windowrows(df.time, closed, start, stop) :
-        present[windowrows(view(df.time, present), closed, start, stop)]
+    rows = windowrows(presentview(df.time, present), closed, start, stop)
+    present === nothing || (rows = present[rows])
     if length(rows) == nrow(df)
         push!(kept, df)    # owned, as in clipchunk!
     elseif !isempty(rows)
@@ -185,17 +186,8 @@ function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
     return nothing
 end
 
-# Rewrite `df`'s -0.0 times as +0.0 (`hasnegzero`), as a fresh column, so a
-# caller's vector is never written; `present` indexes its rows with a time, and
-# `sorted` says whether those are non-decreasing. Whether it rewrote: -0.0 and
-# +0.0 out of `isless` order are then in order, so an unsorted caller checks
-# again.
-function normzerotimes!(df::DataFrame, present, sorted::Bool)
-    hasnegzero(present === nothing ? df.time : view(df.time, present), sorted) ||
-        return false
-    df[!, :time] = normzeros(df.time)
-    return true
-end
+# The rows of `x` with a time: all of them, or the view `present` indexes.
+presentview(x::AbstractVector, present) = present === nothing ? x : view(x, present)
 
 # Function barrier, typed on the raw time vector: the indices of the rows in
 # `[start, stop)`, or `[start, stop]` when closed, in file order.

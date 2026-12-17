@@ -18,7 +18,7 @@ struct Context{T}
     function Context{T}(start, stop) where {T}
         start <= stop ||
             throw(ArgumentError("Context start ($start) must be <= stop ($stop)"))
-        # -0.0 as +0.0, as every stored time is (see `hasnegzero`)
+        # -0.0 as +0.0, as every stored time is (see `timefault`)
         return new{T}(normzero(convert(T, start)), normzero(convert(T, stop)))
     end
 end
@@ -33,46 +33,38 @@ The time type of a context.
 """
 timetype(::Context{T}) where {T} = T
 
-# A float time is never NaN where the package stores one (DESIGN.md's
-# "Float times"): `isless` orders NaN after every number, so a sorted check
-# passes a trailing NaN that every `<`/`>=` downstream then mishandles. The
-# sources, `settime` and the `CausalFrame` constructor refuse it with
-# `hasnan`, given whether `times` is non-decreasing under `isless` (checked,
-# or vouched for). Sorted NaNs trail, so a sorted concrete float column needs
-# one look at its last value; a concrete non-float column none, which the
-# type decides at compile time.
-function hasnan(times::AbstractVector, sorted::Bool)
+# The float-time check every entry point runs (DESIGN.md's "Float times"), one
+# barrier and at most one scan: `NANTIME` if `times` holds a NaN, else
+# `NEGZEROTIME` if a -0.0, else `CLEANTIMES`. Given `sorted` (non-decreasing
+# under `isless`, checked or vouched for) it reads the last value, where sorted
+# NaNs trail, and scans only the run the zeros of both signs form, not assuming
+# its -0.0s lead: a vouched-for column may be sorted only as numbers. A concrete
+# non-float column is never read; an abstract one is scanned.
+const CLEANTIMES, NEGZEROTIME, NANTIME = 0, 1, 2
+function timefault(times::AbstractVector, sorted::Bool)
     S = nonmissingtype(eltype(times))
-    S <: AbstractFloat || !isconcretetype(S) || return false
-    isempty(times) && return false
-    sorted && return isnantime(last(times))
-    return any(isnantime, times)
-end
-isnantime(x) = x isa AbstractFloat && isnan(x)
-
-# Nor is a stored float time ever -0.0: `==` makes it +0.0's equal, which the
-# cycle folds rely on, while `isless` orders it first, which the window clips
-# and order checks rely on (issue #163). The same entry points rewrite it as
-# +0.0, so all three agree on every stored time. `hasnegzero` finds one as
-# `hasnan` finds a NaN: in a sorted concrete float column the zeros of both
-# signs form one run, which two binary searches find, and only that run is
-# scanned. The run is not assumed to hold its -0.0s first: a vouched-for
-# column (`checkorder = false`) may be sorted as numbers, its zeros
-# interleaved. `normzeros` rewrites into a copy, which only a column holding
-# one pays for.
-function hasnegzero(times::AbstractVector, sorted::Bool)
-    S = nonmissingtype(eltype(times))
-    S <: AbstractFloat || !isconcretetype(S) || return false
-    isempty(times) && return false
-    if sorted && isconcretetype(S)
-        lo = searchsortedfirst(times, -zero(S))
-        hi = searchsortedlast(times, zero(S))
-        return any(isnegzero, view(times, lo:hi))
+    S <: AbstractFloat || !isconcretetype(S) || return CLEANTIMES
+    isempty(times) && return CLEANTIMES
+    if sorted
+        isnanvalue(last(times)) && return NANTIME
+        if isconcretetype(S)
+            lo = searchsortedfirst(times, -zero(S))
+            hi = searchsortedlast(times, zero(S))
+            return any(isnegzero, view(times, lo:hi)) ? NEGZEROTIME : CLEANTIMES
+        end
     end
-    return any(isnegzero, times)
+    fault = CLEANTIMES
+    for x in times
+        isnanvalue(x) && return NANTIME
+        isnegzero(x) && (fault = NEGZEROTIME)
+    end
+    return fault
 end
+@inline isnanvalue(x) = false
+@inline isnanvalue(x::AbstractFloat) = isnan(x)
 isnegzero(x) = x isa AbstractFloat && iszero(x) && signbit(x)
 normzero(x) = x isa AbstractFloat && iszero(x) ? zero(x) : x
+# a copy with -0.0 as +0.0, so a caller's vector is never written
 normzeros(times::AbstractVector) = replace!(normzero, collect(times))
 
 # Eager checks of an integer argument; `what` names the operator and argument.

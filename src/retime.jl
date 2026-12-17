@@ -237,12 +237,13 @@ function settimechunk!(st::SetTimeState{T}, spec, c::DataFrame, start::T, stop::
     old = c.time
     new = converttimes(T, newtimes(spec, c, opname))
     sorted = issorted(new)
+    fault = timefault(new, sorted)
     # before the forward check, which would report a NaN as a move earlier
-    hasnan(new, sorted) && throw(
+    fault == NANTIME && throw(
         ArgumentError("$opname produced a NaN time; drop those rows first with \
             `filterrows`"),
     )
-    if hasnegzero(new, sorted)
+    if fault == NEGZEROTIME
         new = normzeros(new)
         sorted = sorted || issorted(new)
     end

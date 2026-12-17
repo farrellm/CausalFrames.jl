@@ -119,9 +119,10 @@ function readtable(df::AbstractDataFrame; columns = nothing, time = nothing,
     end
     # without `sort` or `checkorder`, the caller vouches for the order
     sorted = !(sort || checkorder) || issorted(times)
-    hasnan(times, sorted) && throw(ArgumentError(nantime("table", "")))
-    if normzerotimes!(wrapped, nothing, sorted)    # never the caller's vector
-        times = wrapped.time
+    fault = timefault(times, sorted)
+    fault == NANTIME && throw(ArgumentError(nantime("table", "")))
+    if fault == NEGZEROTIME    # a copy, never the caller's vector
+        times = wrapped[!, :time] = normzeros(times)
         sorted = sorted || issorted(times)
     end
     if !sorted
@@ -204,13 +205,14 @@ function tablechunk!(p::TableProducer{T}, @nospecialize(part)) where {T}
     present = presentrows(times, p.skipmissing, "table", "")
     # with missing times dropped, the kept indices are into the view of the
     # present rows, mapped back to the partition below
-    pt = present === nothing ? times : view(times, present)
+    pt = presentview(times, present)
     # without `sort` or `checkorder`, the caller vouches for the order
     sorted = !(p.sort || p.checkorder) || issorted(pt)
-    hasnan(pt, sorted) && throw(ArgumentError(nantime("table", "")))
-    if hasnegzero(pt, sorted)    # a copy, never the caller's vector
+    fault = timefault(pt, sorted)
+    fault == NANTIME && throw(ArgumentError(nantime("table", "")))
+    if fault == NEGZEROTIME    # a copy, never the caller's vector
         times = normzeros(times)
-        pt = present === nothing ? times : view(times, present)
+        pt = presentview(times, present)
         sorted = sorted || issorted(pt)
     end
     kept, sawstop, p.prevtime =

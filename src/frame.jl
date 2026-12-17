@@ -43,9 +43,10 @@ struct CausalFrame{T}
                 ),
             )
             sorted = issorted(c.time)
-            hasnan(c.time, sorted) &&
+            fault = timefault(c.time, sorted)
+            fault == NANTIME &&
                 throw(ArgumentError("chunk :time column has NaN values"))
-            if hasnegzero(c.time, sorted)
+            if fault == NEGZEROTIME
                 # into a private index, so the caller's DataFrame keeps its column
                 c = kept[i] = DataFrame(c; copycols = false)
                 c[!, :time] = normzeros(c.time)

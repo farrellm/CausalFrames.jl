@@ -60,7 +60,8 @@ refused wherever times enter the package: the file sources' shared clip
 (`clipchunk!` and the `sort` path's `gatherchunk!`), `readtable` on both its
 paths, `settime` (both variants) and the `CausalFrame` constructor, each an
 `ArgumentError` naming the source. A `Context` bound cannot be `NaN` either,
-since `start <= stop` fails. The check (`hasnan`) costs no scan where the
+since `start <= stop` fails. The check (`timefault`, one barrier for both
+`NaN` and `-0.0`) costs no scan where the
 column is already known non-decreasing, checked or vouched for (`checkorder =
 false`): sorted `NaN`s trail, so the last value decides. A concrete non-float
 column is never looked at. Transforms derive times only from these (`lag`
@@ -81,7 +82,7 @@ agree on every stored time. A column whose zeros interleave out of `isless`
 order is in order once rewritten, and is accepted. The rewrite is into a copy
 (and, in the `CausalFrame` constructor, a private index), so neither a caller's
 vector nor its DataFrame is ever written, and only a column holding a `-0.0`
-pays for it; finding one (`hasnegzero`) is a binary search where the column is
+pays for it; finding one (`timefault` again) is a binary search where the column is
 known sorted, for the run its zeros of both signs form, then a scan of that run
 alone: a vouched-for column (`checkorder = false`) may be sorted only as
 numbers, its zeros interleaved. Arithmetic

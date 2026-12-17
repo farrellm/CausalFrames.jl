@@ -62,9 +62,6 @@ function sortedfresh(::Val{C}, ::Type{A}) where {C,A}
     return SortedState{C,sortedname(C),nonmissingtype(A),M}()
 end
 
-@inline isnanvalue(x) = false
-@inline isnanvalue(x::AbstractFloat) = isnan(x)
-
 emptyvalue(::SortedValues{C}) where {C} = NamedTuple{(sortedname(C),)}((missing,))
 fresh(::SortedValues{C}, intypes::NamedTuple) where {C} =
     sortedfresh(Val(C), intypes[C])
