@@ -38,6 +38,7 @@ Invariants, checked at construction:
 - all chunks share their column names (element types may differ;
   `DataFrame(cf)` promotes on concatenation);
 - time is non-decreasing within and across chunks;
+- a float time is never `NaN`, and never `-0.0` (see "Float times");
 - all times lie in the **closed** interval `[start, stop]` (see "Interval
   semantics").
 
@@ -48,6 +49,49 @@ already guarantees the invariants (sources validate their input, transforms
 preserve order), so they keep only O(1)-per-chunk guards — cross-chunk order and
 window bounds — which still catch a misbehaving hand-rolled source. Any other
 construction site must use the validating path.
+
+#### Float times
+
+`isless` orders `NaN` after every number, `Inf` included, so `issorted` passes a
+column ending in `NaN`, while every `<`, `<=` and `>=` downstream reads it as
+unordered: a window bound skipped the whole chunk, and a clip read it as a time
+past the window and ended the source (issue #162). A float time is therefore
+refused wherever times enter the package: the file sources' shared clip
+(`clipchunk!` and the `sort` path's `gatherchunk!`), `readtable` on both its
+paths, `settime` (both variants) and the `CausalFrame` constructor, each an
+`ArgumentError` naming the source. A `Context` bound cannot be `NaN` either,
+since `start <= stop` fails. The check (`timefault`, one barrier for both
+`NaN` and `-0.0`) costs no scan where the
+column is already known non-decreasing, checked or vouched for (`checkorder =
+false`): sorted `NaN`s trail, so the last value decides. A concrete non-float
+column is never looked at. Transforms derive times only from these (`lag`
+adds an offset `widenstart` has checked), so they need no check of their own;
+a hand-rolled source is trusted, and `checkchunk` still rejects a `NaN` first
+or last time, since every comparison with it fails.
+
+Nor is a stored float time `-0.0`. `==` makes it `+0.0`'s equal, and the cycle
+logic (`sortcycles`, `foldcycles!`) groups times by `==`, while `isless` orders it
+first, and the clips, order checks and binary searches use `isless`. The
+mismatch let `sortcycles` emit an unsorted column, and a shared
+`summarizecycles` run merge a `-0.0` and a `+0.0` row into one at `-0.0`, which
+the later reader's clip then dropped (issue #163). Rather than move every `==`
+on times to `isequal` (which would make the two zeros different times, and
+leave the next `==` to reintroduce the bug), the same entry points rewrite
+`-0.0` as `+0.0`, and `Context` its bounds, so `==`, `isequal` and `isless`
+agree on every stored time. A column whose zeros interleave out of `isless`
+order is in order once rewritten, and is accepted. The rewrite is into a copy
+(and, in the `CausalFrame` constructor, a private index), so neither a caller's
+vector nor its DataFrame is ever written, and only a column holding a `-0.0`
+pays for it; finding one (`timefault` again) is a binary search where the column is
+known sorted, for the run its zeros of both signs form, then a scan of that run
+alone: a vouched-for column (`checkorder = false`) may be sorted only as
+numbers, its zeros interleaved. The conversion to the context's time type can
+round a tiny negative time to `-0.0` (`-1e-60` in a `Float32` context), so the
+sources, which convert after the check, rewrite a float column again when it
+changes type (`storetimes`). Arithmetic
+on stored times cannot make a `-0.0` (`x + y` is `-0.0` only when both are), so
+transforms need no rewrite; a hand-rolled source emitting `-0.0` is not
+corrected and must not.
 
 Public access:
 
@@ -242,7 +286,10 @@ answer, not a slower one. DuckDB's `WHERE` also drops null times, so without
 Parquet2 raises it: error coverage, like sortedness, differs between the
 readers, but successful results do not. `OR col IS NULL` would surface them,
 but it defeats the row-group skip, making every default read ~7x slower even
-of a file with no nulls (`notes/duckdb-null-pushdown.md`).
+of a file with no nulls (`notes/duckdb-null-pushdown.md`). A `NaN` time is
+the same case: SQL orders `NaN` after every number, so the pushed-down `<` (or
+`<=`) at `stop` drops it, where Parquet2's clip raises it; the rows DuckDB returns
+are the ones Parquet2 would if it didn't.
 
 Backend selection resolves twice: eagerly at construction, so a missing backend
 is reported where the operator was typed, and again inside `run(ctx)`, so a

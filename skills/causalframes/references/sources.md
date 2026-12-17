@@ -138,7 +138,8 @@ in the window are copied.
 - `columns = nothing`: the columns to read, as for `readcsv`; the
   others are never copied.
 - `time = nothing`: where `:time` comes from, as for `readcsv`. A textual time
-  column is an `ArgumentError`.
+  column is an `ArgumentError`, as is a `NaN` time; a `-0.0` time is read as
+  `0.0`.
 - `checkorder = true`: check that time is non-decreasing. With `false` the
   caller vouches for the order, and an unsorted table gives wrong results rather
   than an error.

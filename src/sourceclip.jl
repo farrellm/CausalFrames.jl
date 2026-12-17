@@ -105,8 +105,16 @@ function clipchunk!(clip::SourceClip{T}, df::DataFrame) where {T}
     # Missing rows are excluded through the row index rather than deleted
     # first, so the chunk is copied once.
     present = resolvechunk!(clip, df)
-    times = present === nothing ? df.time : view(df.time, present)
-    issorted(times) || throw(ArgumentError(unordered(what, path)))
+    times = presentview(df.time, present)
+    sorted = issorted(times)
+    fault = timefault(times, sorted)
+    fault == NANTIME && throw(ArgumentError(nantime(what, path)))
+    if fault == NEGZEROTIME
+        df[!, :time] = normzeros(df.time)
+        times = presentview(df.time, present)
+        sorted = sorted || issorted(times)
+    end
+    sorted || throw(ArgumentError(unordered(what, path)))
     if !isempty(times)
         clip.prevtime !== nothing && first(times) < clip.prevtime &&
             throw(ArgumentError(unordered(what, path)))
@@ -119,7 +127,7 @@ function clipchunk!(clip::SourceClip{T}, df::DataFrame) where {T}
     clipped =
         present !== nothing ? df[present[lo:hi], :] :
         lo == 1 && hi == nrow(df) ? df : df[lo:hi, :]
-    clipped[!, :time] = convert(Vector{T}, clipped.time)
+    clipped[!, :time] = storetimes(T, clipped.time)
     return clipped
 end
 
@@ -162,10 +170,14 @@ end
 # file is exhausted.
 function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
     present = resolvechunk!(clip, df)
+    # The window scan would drop a NaN time silently, so it is refused first,
+    # and -0.0 is rewritten before the sort would order it ahead of +0.0.
+    fault = timefault(presentview(df.time, present), false)
+    fault == NANTIME && throw(ArgumentError(nantime(clip.what, clip.path)))
+    fault == NEGZEROTIME && (df[!, :time] = normzeros(df.time))
     closed, start, stop = clip.closed, clip.start, clip.stop
-    rows =
-        present === nothing ? windowrows(df.time, closed, start, stop) :
-        present[windowrows(view(df.time, present), closed, start, stop)]
+    rows = windowrows(presentview(df.time, present), closed, start, stop)
+    present === nothing || (rows = present[rows])
     if length(rows) == nrow(df)
         push!(kept, df)    # owned, as in clipchunk!
     elseif !isempty(rows)
@@ -173,6 +185,9 @@ function gatherchunk!(kept::Vector{DataFrame}, clip::SourceClip, df::DataFrame)
     end
     return nothing
 end
+
+# The rows of `x` with a time: all of them, or the view `present` indexes.
+presentview(x::AbstractVector, present) = present === nothing ? x : view(x, present)
 
 # Function barrier, typed on the raw time vector: the indices of the rows in
 # `[start, stop)`, or `[start, stop]` when closed, in file order.
@@ -186,7 +201,7 @@ function sortgathered(kept::Vector{DataFrame}, ::Type{T}) where {T}
     isempty(kept) && return nothing
     df = vcatowned(kept)
     issorted(df.time) || (df = df[stableperm(df.time), :])
-    df[!, :time] = convert(Vector{T}, df.time)
+    df[!, :time] = storetimes(T, df.time)
     return df
 end
 
@@ -203,6 +218,11 @@ unordered(
     what::String,
     path::String,
 ) = "time column in $(sourcename(what, path)) is not non-decreasing"
+
+nantime(
+    what::String,
+    path::String,
+) = "time column in $(sourcename(what, path)) has NaN values"
 
 # The error for a textual time column, which can't be ordered against the
 # window. The hint depends on the cause: a `time` function to fix, CSV's

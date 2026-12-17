@@ -241,6 +241,88 @@
         end
     end
 
+    @testset "NaN times" begin
+        # isless sorts NaN last, so a trailing one passed the order check and
+        # then dropped the whole table; anywhere else it read as disorder
+        msg = "time column in table has NaN values"
+        for ts in ([1.0, 2.0, NaN], [NaN, 1.0, 2.0], [1.0, NaN, 2.0], [NaN]),
+            mk in (identity, Tables.columntable, Tables.rowtable),
+            kw in ((;), (; sort = true), (; checkorder = false))
+
+            t = mk(DataFrame(time = ts, x = eachindex(ts)))
+            # a vouched order puts a NaN only last
+            haskey(kw, :checkorder) && !isnan(last(ts)) && continue
+            @test_throws msg load(Context(-Inf, Inf), readtable(t; kw...))
+        end
+        # in a later partition, and beside missing times
+        parts = Tables.partitioner([(time = [1.0, 2.0],), (time = [3.0, NaN],)])
+        @test_throws msg load(Context(0.0, 10.0), readtable(parts))
+        withmissing = DataFrame(time = [1.0, missing, NaN], x = 1:3)
+        @test_throws msg readtable(withmissing; skipmissing = true)
+        # other time types are never scanned for it
+        @test nrow(load(Context(0, 10), readtable(DataFrame(time = [1, 2])))) == 2
+    end
+
+    @testset "signed zero times" begin
+        # issue #163: -0.0 is read as +0.0, so `==` (the cycle folds) and
+        # `isless` (the clips and order checks) agree on every stored time
+        unsigned(v) = !any(t -> iszero(t) && signbit(t), v)
+        src = DataFrame(time = [-0.0, 0.0, 1.0], x = [2, 1, 0])
+        for t in (src, Tables.columntable(src), Tables.rowtable(src))
+            out = DataFrame(load(Context(-1.0, 2.0), readtable(t) |> sortcycles(:x)))
+            @test out.time == [0.0, 0.0, 1.0] && unsigned(out.time)
+            @test out.x == [1, 2, 0]
+            # a window starting at +0.0 keeps the -0.0 row
+            @test DataFrame(load(Context(0.0, 2.0), readtable(t))).x == [2, 1, 0]
+            # out of isless order, but in order as numbers; a sort keeps the
+            # rows' order
+            ties = (time = [1.0, 0.0, -0.0, 0.0], x = [1, 2, 3, 4])
+            t2 =
+                t isa DataFrame ? DataFrame(ties) :
+                t isa NamedTuple ? ties : Tables.rowtable(ties)
+            @test_throws ArgumentError readtable(t2) |> load(Context(-1.0, 2.0))
+            got = DataFrame(load(Context(-1.0, 2.0), readtable(t2; sort = true)))
+            @test got.x == [2, 3, 4, 1] && unsigned(got.time)
+            t3 =
+                t isa DataFrame ? DataFrame(ties)[2:4, :] :
+                t isa NamedTuple ? map(c -> c[2:4], ties) : Tables.rowtable(ties)[2:4]
+            @test DataFrame(load(Context(-1.0, 2.0), readtable(t3))).x == [2, 3, 4]
+        end
+        # the caller's vector is never rewritten
+        @test signbit(first(src.time))
+        # a tiny negative time rounds to -0.0 in a narrower context type
+        tiny = DataFrame(time = [-1e-60, 0.0, 1.0], x = [2, 1, 0])
+        narrow = Context(-1.0f0, 2.0f0)
+        wide = load(Context(-1.0, 2.0), readtable(tiny))
+        for src in (readtable(tiny), readtable(Tables.columntable(tiny)),
+            readtable(wide; checkcontext = false))
+
+            got = DataFrame(load(narrow, src |> sortcycles(:x)))
+            @test got.x == [1, 2, 0] && unsigned(got.time) && issorted(got.time)
+        end
+        # a vouched order may interleave the zeros, which are still found
+        vouched = (time = [-1.0, 0.0, -0.0, 1.0], x = 1:4)
+        for t in (DataFrame(vouched), vouched)
+            got = DataFrame(load(Context(-1.0, 2.0), readtable(t; checkorder = false)))
+            @test got.x == 1:4 && unsigned(got.time)
+        end
+        # split into partitions, the cycle closes as in a single read
+        parts = Tables.partitioner([(time = [-0.0], x = [5]),
+            (time = [0.0, 0.0], x = [4, 3]), (time = [-0.0, 1.0], x = [2, 1])])
+        single = readtable(DataFrame(time = [-0.0, 0.0, 0.0, 0.0, 1.0], x = 5:-1:1))
+        @test DataFrame(load(Context(-1.0, 2.0), readtable(parts) |> sortcycles(:x))) ==
+              DataFrame(load(Context(-1.0, 2.0), single |> sortcycles(:x)))
+        # a shared run and an isolated one agree (the startfree promise)
+        pipe =
+            readtable(DataFrame(time = [-0.0, 0.0], x = [10, 20])) |>
+            summarizecycles(Sum(:x))
+        roll = addrollingcolumns((w = 1.0,), Sum(:x_sum))
+        ctx = Context(0.0, 1.0)
+        @test DataFrame(load(ctx, pipe)).x_sum == [30]
+        @test DataFrame(load(ctx, pipe |> roll)) ==
+              DataFrame(load(ctx, pipe |> sharing(false) |> roll))
+    end
+
     @testset "CausalFrame" begin
         ctx = Context(0, 10)
         src = CausalPipeline(

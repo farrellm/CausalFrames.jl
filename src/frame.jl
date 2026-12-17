@@ -19,7 +19,8 @@ The constructor checks, throwing an `ArgumentError` otherwise, that every
 non-empty chunk has a `:time` column with element type `<: T`, that all
 non-empty chunks share their column names (element types may differ;
 `DataFrame(frame)` promotes them), that time is non-decreasing within and
-across chunks, and that every time lies in `[ctx.start, ctx.stop]`.
+across chunks and never `NaN`, and that every time lies in
+`[ctx.start, ctx.stop]`. A `-0.0` time is rewritten as `0.0`, in a new column.
 
 The backing chunks are not part of the API. Read the data through the Tables.jl
 interface or `DataFrame(frame)`, and query it with [`context`](@ref),
@@ -33,7 +34,7 @@ struct CausalFrame{T}
         kept = DataFrame[c for c in chunks if nrow(c) > 0]
         schema = isempty(kept) ? String[] : names(first(kept))
         prev = nothing
-        for c in kept
+        for (i, c) in enumerate(kept)
             "time" in names(c) ||
                 throw(ArgumentError("every chunk must have a :time column"))
             eltype(c.time) <: T || throw(
@@ -41,7 +42,17 @@ struct CausalFrame{T}
                     "chunk :time column has element type $(eltype(c.time)), expected <: $T",
                 ),
             )
-            issorted(c.time) ||
+            sorted = issorted(c.time)
+            fault = timefault(c.time, sorted)
+            fault == NANTIME &&
+                throw(ArgumentError("chunk :time column has NaN values"))
+            if fault == NEGZEROTIME
+                # into a private index, so the caller's DataFrame keeps its column
+                c = kept[i] = DataFrame(c; copycols = false)
+                c[!, :time] = normzeros(c.time)
+                sorted = sorted || issorted(c.time)
+            end
+            sorted ||
                 throw(ArgumentError("chunk :time column is not non-decreasing"))
             names(c) == schema ||
                 throw(ArgumentError("all chunks must share the same schema"))

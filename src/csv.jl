@@ -30,7 +30,8 @@ window. Column types are **not** inferred: every column is a `String` unless
   `:time`; a `Symbol` naming another column (after `rename`), which is renamed
   to `:time` and must not coexist with one; or a function `row -> time`,
   whose result replaces any existing `:time`. The result is converted to the
-  context's time type.
+  context's time type. A `NaN` time is an `ArgumentError`; a `-0.0` time is
+  read as `0.0`.
 - `rename = nothing`: a map (`Dict` from old to new name) or a function
   `name -> name`, applied to the column names after typing and before `time` is
   resolved.

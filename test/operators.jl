@@ -676,6 +676,48 @@ end
     @test df.x == ["b", "d", "a", "c"]
 end
 
+@testset "readcsv NaN times" begin
+    dir = mktempdir()
+    types = Dict(:time => Float64, :x => Int)
+    # issue #162: the first chunk ends at the NaN, which passed the order check
+    # and, read as past the window, ended the source
+    path = joinpath(dir, "nan.csv")
+    open(path, "w") do io
+        println(io, "time,x")
+        foreach(_ -> println(io, "1.0,10"), 1:99)
+        println(io, "NaN,20")
+        foreach(_ -> println(io, "3.0,30"), 1:100)
+    end
+    msg = "time column in CSV file $path has NaN values"
+    for kw in ((; chunkbytes = 705), (; chunkbytes = 10_000), (; sort = true),
+        (; sort = true, chunkbytes = 705), (; time = r -> r.time))
+        @test_throws msg load(Context(0.0, 100.0), readcsv(path; types, kw...))
+    end
+    # at the start of a chunk, and as the only row
+    for body in ("NaN,1\n1.0,2\n", "NaN,1\n")
+        write(path, "time,x\n" * body)
+        @test_throws msg load(Context(0.0, 100.0), readcsv(path; types))
+    end
+end
+
+@testset "readcsv signed zero times" begin
+    # issue #163: -0.0 is read as +0.0, in every chunk and under a sort
+    path = joinpath(mktempdir(), "zeros.csv")
+    write(path, "time,x\n-1.0,1\n-0.0,2\n0.0,3\n-0.0,4\n1.0,5\n")
+    types = Dict(:time => Float64, :x => Int)
+    for kw in ((;), (; chunkbytes = 8), (; sort = true), (; sort = true, chunkbytes = 8))
+        df = DataFrame(load(Context(0.0, 2.0), readcsv(path; types, kw...)))
+        @test df.x == [2, 3, 4, 5]
+        @test !any(signbit, df.time)
+    end
+    # nor does rounding to the context's type leave one
+    write(path, "time,x\n-1e-60,1\n0.0,2\n")
+    for sort in (false, true)
+        df = DataFrame(load(Context(-1.0f0, 2.0f0), readcsv(path; types, sort)))
+        @test df.x == [1, 2] && !any(signbit, df.time)
+    end
+end
+
 @testset "readcsv skipmissing" begin
     dir = mktempdir()
     it = Dict(:time => Int, :x => Int)
@@ -1041,6 +1083,21 @@ end
         src |> settime(r -> r.time > 1 ? missing : r.time))
     # and the named column must exist
     @test_throws ArgumentError load(ctx, src |> settime(:nope))
+    # a -0.0 new time is stored as +0.0, and kept by a window starting there
+    zsrc = readtable(DataFrame(time = [-1.0, 0.0, 0.0], x = [1, 2, 3]))
+    for op in (settime, CausalFrames.Acausal.settime)
+        got = DataFrame(load(Context(0.0, 1.0),
+            zsrc |> op(r -> r.x == 2 ? -0.0 : r.time)))
+        @test got.x == [2, 3] && !any(signbit, got.time)
+    end
+    # a NaN new time, which isless would sort last, wherever it falls
+    fctx = Context(0.0, 10.0)
+    fsrc = readtable(DataFrame(time = [1.0, 2.0, 3.0]))
+    for f in (r -> r.time > 2 ? NaN : r.time, r -> r.time < 2 ? NaN : r.time),
+        op in (settime, CausalFrames.Acausal.settime)
+
+        @test_throws "produced a NaN time" load(fctx, fsrc |> op(f))
+    end
 
     # eager: the spec must be a column name or a per-row function
     @test_throws ArgumentError settime(3)

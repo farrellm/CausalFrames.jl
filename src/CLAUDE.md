@@ -6,8 +6,13 @@ design rationale and performance constraints behind each module.
 - `src/context.jl` / `src/chunks.jl` — `Context{T}`, the `[start, stop)`
   evaluation window, with `widenstart`, which every operator reading before
   `start` (a tolerance, a look-back) uses to widen and validate it, its mirror
-  `widenstop` for the acausal operators reading past `stop`, and the shared
-  integer-argument checks `checkpositive`/`checknonnegative`; and the
+  `widenstop` for the acausal operators reading past `stop`, the shared
+  integer-argument checks `checkpositive`/`checknonnegative`, and
+  `timefault`/`normzeros`, every entry point's refusal of a `NaN` float time
+  and rewrite of `-0.0` as `+0.0` (DESIGN.md's "Float times"): one barrier
+  per chunk, O(log n) on a column known sorted, a single fused scan
+  otherwise (`storetimes` repeats the rewrite after a narrowing conversion to
+  the context's time type, which can round to `-0.0`); and the
   internal chunk protocol (`ChunkSource`, `chunkmap`): a single-pass lazy
   iterator of non-empty DataFrame chunks whose consumers own what they're
   given. Empty chunks are filtered out here, so downstream code may assume a
@@ -102,7 +107,9 @@ design rationale and performance constraints behind each module.
     clip options, window, carried `prevtime` and `done` flag), `clipchunk!`
     (`resolvechunk!` — rename, keep `columns`, resolve `:time`, missing times
     via `table.jl`'s `presentrows`, shared with `gatherchunk!` — then
-    sortedness, clip, convert). `readscolumn` is the one predicate every
+    sortedness, `NaN` and `-0.0` (`timefault`), clip, convert;
+    `gatherchunk!` checks both too, since its window scan would drop a `NaN`
+    silently and its sort would order `-0.0` first). `readscolumn` is the one predicate every
     reader pushes `columns` down by (through `keptfilecolumns`, the one carrier
     rule; CSV.jl's `select` is that list over the header, read first), over
     `keepscolumn`, which `readtable` shares, and `keepcolumns!` holds each

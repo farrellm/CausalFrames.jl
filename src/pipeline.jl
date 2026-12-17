@@ -162,6 +162,9 @@ function emitframe(fs::FrameStream{T}, chunk, substart, ustate) where {T}
     end
     nextchunk, nustate = next
     b = first(nextchunk.time)
+    # with the order check below, this bounds `chunk` by `stop` too, before
+    # it is yielded (issue #165)
+    b <= fs.ctx.stop || throw(outsidewindow(fs.ctx))
     last(chunk.time) <= b || throw(unorderedchunks())
     return (trustedframe(Context{T}(substart, b), chunk), (nextchunk, b, nustate))
 end

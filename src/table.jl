@@ -31,7 +31,8 @@ in the window are copied.
 - `columns = nothing`: the columns to read, as for [`readcsv`](@ref); the
   others are never copied.
 - `time = nothing`: where `:time` comes from, as for `readcsv`. A textual time
-  column is an `ArgumentError`.
+  column is an `ArgumentError`, as is a `NaN` time; a `-0.0` time is read as
+  `0.0`.
 - `checkorder = true`: check that time is non-decreasing. With `false` the
   caller vouches for the order, and an unsorted table gives wrong results rather
   than an error.
@@ -116,14 +117,18 @@ function readtable(df::AbstractDataFrame; columns = nothing, time = nothing,
         times = wrapped.time
         owned = true
     end
-    if sort
-        if !issorted(times)
-            wrapped = wrapped[stableperm(times), :]
-            owned = true
-        end
-    elseif checkorder
-        issorted(times) ||
-            throw(ArgumentError(unordered("table", "")))
+    # without `sort` or `checkorder`, the caller vouches for the order
+    sorted = !(sort || checkorder) || issorted(times)
+    fault = timefault(times, sorted)
+    fault == NANTIME && throw(ArgumentError(nantime("table", "")))
+    if fault == NEGZEROTIME    # a copy, never the caller's vector
+        times = wrapped[!, :time] = normzeros(times)
+        sorted = sorted || issorted(times)
+    end
+    if !sorted
+        sort || throw(ArgumentError(unordered("table", "")))
+        wrapped = wrapped[stableperm(times), :]
+        owned = true
     end
     chunks = nrow(wrapped) > 0 ? [wrapped] : DataFrame[]
     return framepipeline(chunks, nothing, closed, false, owned)
@@ -200,29 +205,40 @@ function tablechunk!(p::TableProducer{T}, @nospecialize(part)) where {T}
     present = presentrows(times, p.skipmissing, "table", "")
     # with missing times dropped, the kept indices are into the view of the
     # present rows, mapped back to the partition below
+    pt = presentview(times, present)
+    # without `sort` or `checkorder`, the caller vouches for the order
+    sorted = !(p.sort || p.checkorder) || issorted(pt)
+    fault = timefault(pt, sorted)
+    fault == NANTIME && throw(ArgumentError(nantime("table", "")))
+    if fault == NEGZEROTIME    # a copy, never the caller's vector
+        times = normzeros(times)
+        pt = presentview(times, present)
+        sorted = sorted || issorted(pt)
+    end
     kept, sawstop, p.prevtime =
-        tablerows(present === nothing ? times : view(times, present),
-            p.checkorder, p.sort, p.closed, p.prevtime, p.start, p.stop)
+        tablerows(pt, sorted, p.checkorder, p.sort, p.closed, p.prevtime,
+            p.start, p.stop)
     sawstop && (p.done = true)
     rows = present === nothing ? kept : present[kept]
     isempty(rows) && return nothing
     return assemblechunk(cols, colnames, source, copytimes(T, times, rows), rows)
 end
 
-# Function barrier over the time vector: the order check (within the partition
-# and against the previous one), the optional stable sort, and the window
-# search. Returns the rows to keep (a range or a slice of the sort permutation),
-# whether a time past the window was seen, and the last time.
-function tablerows(times::AbstractVector, checkorder::Bool, sort::Bool,
-    closed::Bool, prevtime, start, stop)
-    if sort && !issorted(times)
+# Function barrier over the time vector, `sorted` if non-decreasing: the order
+# check (within the partition and against the previous one), the optional
+# stable sort, and the window search. Returns the rows to keep (a range or a
+# slice of the sort permutation), whether a time past the window was seen, and
+# the last time.
+function tablerows(times::AbstractVector, sorted::Bool, checkorder::Bool,
+    sort::Bool, closed::Bool, prevtime, start, stop)
+    if sort && !sorted
         perm = stableperm(times)
         lo, hi = windowbounds(view(times, perm), closed, start, stop)
         # a sorted read is a single partition, so there is nothing to stop early
         return (perm[lo:hi], false, prevtime)
     end
     if checkorder && !sort
-        issorted(times) || throw(ArgumentError(unordered("table", "")))
+        sorted || throw(ArgumentError(unordered("table", "")))
         if !isempty(times)
             prevtime === nothing || prevtime <= first(times) ||
                 throw(
@@ -264,7 +280,8 @@ end
 
 # The kept times, copied and converted to the context's time type in one pass.
 copytimes(::Type{T}, times::AbstractVector, rows) where {T} =
-    copyto!(Vector{T}(undef, length(rows)), view(times, rows))
+    roundedzeros!(copyto!(Vector{T}(undef, length(rows)), view(times, rows)),
+        eltype(times))
 
 # The chunk, in the table's column order: `timecol` where its source column
 # stood (appended when a function produced it and there is no `:time`), every
@@ -346,6 +363,6 @@ function clipframechunk(c::DataFrame, start::T, stop::T, closed::Bool,
     hi < lo && return nothing
     out = share && lo == 1 && hi == nrow(c) ? DataFrame(c; copycols = false) :
           c[lo:hi, :]
-    eltype(out.time) <: T || (out[!, :time] = convert(Vector{T}, out.time))
+    eltype(out.time) <: T || (out[!, :time] = storetimes(T, out.time))
     return out
 end
