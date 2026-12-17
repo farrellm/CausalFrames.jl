@@ -362,7 +362,14 @@ design rationale and performance constraints behind each module.
     `|term|` (`peak`) and a plain live `Σ|term|` (`mag`) and asks for a
     refold, as the co-moment does, once `peak > REFOLDRATIO · mag`
     (`REFOLDRATIO` lives in `compensated.jl`, shared by both). Only the
-    windowed state tracks: on every path it cost `summarize` up to 24%
+    windowed state tracks: on every path it cost `summarize` up to 24%. A
+    total or `mag` gone nonfinite asks too (issue #161; `AgeWeightedSum`'s
+    `S₁`/`S₂` likewise): they add finite terms only, so that is an overflow,
+    which `peak > REFOLDRATIO · Inf` never caught. Not `compsound`, which also
+    counts a real ±Inf/NaN input: that evicts cleanly, and asking while it is
+    live would refold on every eviction. While an overflowing stretch is live,
+    every eviction does refold, as for the co-moment (#147): an accepted cost,
+    reached at ordinary magnitudes only in `Float16`/`Float32`
   - a `Missing`-admitting accumulator type sets the flag `M` and folds at the
     non-missing type, counting `missing` terms as the compensated storage
     counts nonfinites, so the accumulator stays invertible. `Union{Missing,_}`

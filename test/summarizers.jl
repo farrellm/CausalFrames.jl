@@ -1858,6 +1858,61 @@ end
     @test !CausalFrames.needsrefold(st)
 end
 
+@testset "sum refold after finite terms overflow (issue #161)" begin
+    # Finite terms whose running total overflowed left mag and the total at
+    # Inf, and peak > REFOLDRATIO·Inf never asked, so the window stayed Inf
+    # (or NaN) after the terms had gone. Each output must match a fresh fold
+    # over the rows after the overflow.
+    ss = [Sum(:x), Mean(:x), AgeWeightedSum(:x), SumPower(:x, 2), Moment(:x, 2),
+        DotProduct(:x, :y)]
+    rolled(df, w) = DataFrame(
+        load(Context(df.time[1], df.time[end] + 1),
+            readtable(df) |> addrollingcolumns((w = w,), ss)),
+    )
+    for (big, n) in ((1e308, 2), (2.0f38, 3), (Float16(1000), 100))
+        T = typeof(big)
+        x = [fill(big, n); fill(one(T), 2n)]
+        df = DataFrame(time = eachindex(x), x = x, y = ones(T, length(x)))
+        for w in (Bars(n), n - 1)
+            got = rolled(df, w)
+            # the overflow is real while it is live
+            @test isinf(got.w_x_sum[n])
+            fresh = rolled(df[(n+1):end, :], w)
+            @test isequal(got[(2n+1):end, :], fresh[(n+1):end, :])
+        end
+    end
+    @test rolled(
+        DataFrame(time = 1:200, x = [fill(Float16(1000), 100); fill(Float16(1), 100)],
+            y = ones(Float16, 200)),
+        Bars(100),
+    ).w_x_sum[end] === Float16(100)
+
+    # a real ±Inf or NaN input is counted, not an overflow: it never asks while
+    # live (which would refold on every eviction), and evicts cleanly
+    intypes = (time = Int, x = Float64, y = Float64)
+    rows = [(time = i, x = sin(i), y = cos(i)) for i in 1:30]
+    rows[10] = (time = 10, x = Inf, y = 1.0)
+    rows[11] = (time = 11, x = -Inf, y = 1.0)
+    rows[12] = (time = 12, x = NaN, y = 1.0)
+    for s in (Sum(:x), SumPower(:x, 2), DotProduct(:x, :y), AgeWeightedSum(:x))
+        st = CausalFrames.freshwindowed(s, intypes)
+        asks = map(eachindex(rows)) do i
+            CausalFrames.update!(st, rows[i])
+            i > 5 && CausalFrames.downdate!(st, rows[i-5])
+            CausalFrames.needsrefold(st)
+        end
+        @test !any(asks)
+    end
+    xs = getfield.(rows, :x)
+    got = DataFrame(
+        load(Context(1, 31),
+            readtable((time = collect(1:30), x = xs)) |>
+            addrollingcolumns((w = Bars(5),), Sum(:x))),
+    ).w_x_sum
+    @test isnan(got[12]) && isinf(got[10])
+    @test all(i -> isapprox(got[i], sum(xs[(i-4):i]); atol = 1e-14), 17:30)
+end
+
 @testset "SumPower term specialization" begin
     # SumPower(c, 1) and SumPower(c, 2) fold terms whose exponent is in the type
     # (a move and a multiply) rather than PowerTerm's runtime `^`. That must not

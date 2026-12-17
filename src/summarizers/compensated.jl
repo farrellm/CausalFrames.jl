@@ -116,9 +116,17 @@ end
 @inline accmerge(a::Tracked{A}, b::Tracked{A}) where {A} =
     Tracked{A}(compmerge(a.sum, b.sum), max(a.peak, b.peak), a.mag + b.mag)
 @inline accvalue(s::Tracked) = compvalue(s.sum)
-# A mag gone negative or to zero under round-off asks too.
+# A mag gone negative or to zero under round-off asks too. So does a total or
+# mag gone to ±Inf or NaN (issue #161): both add finite terms only, so that is
+# finite terms overflowing, and peak > REFOLDRATIO·Inf would never ask, leaving
+# the window at Inf after the overflowing terms had gone. Not `compsound`,
+# which also counts a real ±Inf/NaN input: that one evicts cleanly, and asking
+# while it is live would refold on every eviction. While an overflowing stretch
+# is live every eviction refolds (O(window) each), as for the co-moment
+# (issue #147); past Float16/Float32, only totals near floatmax(Float64) do.
 @inline accrefold(s) = false
-@inline accrefold(s::Tracked{A}) where {A} = s.peak > convert(A, REFOLDRATIO) * s.mag
+@inline accrefold(s::Tracked{A}) where {A} =
+    !isfinite(s.mag) || !isfinite(s.sum.total) || s.peak > convert(A, REFOLDRATIO) * s.mag
 
 # Carry an accumulator into a wider storage. A plain total enters a compensated
 # storage as one term; a compensated one keeps its pair and counters.
