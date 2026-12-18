@@ -1913,6 +1913,37 @@ end
     @test all(i -> isapprox(got[i], sum(xs[(i-4):i]); atol = 1e-14), 17:30)
 end
 
+@testset "plain sums refold after a nonfinite row leaves (issue #178)" begin
+    # A column with no single float type keeps a plain total, which no counter
+    # can take a NaN or ±Inf back out of: it stayed NaN after the row had gone.
+    # Each must match the same window over the column converted to Float64.
+    ss = [Sum(:x), Mean(:x), SumPower(:x, 2), DotProduct(:x, :y), AgeWeightedSum(:x)]
+    rolled(x, w) = DataFrame(
+        load(Context(1, length(x) + 1),
+            readtable(DataFrame(time = eachindex(x), x = x, y = x)) |>
+            addrollingcolumns((w = w,), ss)),
+    )
+    vals = [1, NaN, 2, 4, Inf, 8, 3, -Inf, 5, 6, 7]
+    for T in (Union{Int,Float64}, Union{Int,Float32}, Real, Any, BigFloat)
+        x = T[(v isa Float64 && T === Union{Int,Float32} ? Float32(v) : v) for v in vals]
+        for w in (Bars(2), 1)
+            got, want = rolled(x, w), rolled(Float64.(x), w)
+            for c in propertynames(want)[4:end]
+                @test all(eachindex(vals)[2:end]) do i
+                    a, b = got[i, c], want[i, c]
+                    isfinite(b) ? a ≈ b : isequal(Float64(a), b)
+                end
+            end
+        end
+    end
+    # a concrete non-float total never asks: the group's check folds away
+    for s in (Sum(:x), AgeWeightedSum(:x)), T in (Int, Rational{Int})
+        st = CausalFrames.freshwindowed(s, (time = Int, x = T))
+        ci = first(only(code_typed(CausalFrames.needsrefold, (typeof(st),))))
+        @test ci.code[end] == Core.ReturnNode(false)
+    end
+end
+
 @testset "SumPower term specialization" begin
     # SumPower(c, 1) and SumPower(c, 2) fold terms whose exponent is in the type
     # (a move and a multiply) rather than PowerTerm's runtime `^`. That must not
@@ -2953,10 +2984,10 @@ end
         end
         # nearest rank keeps the column's own type, so its NaN is the float member's
         @test all(v -> v isa F, got.w_x_quantile_75[2:3])
-        # the order statistics recover once the NaN leaves, as for a float column
-        # (MeanAbsDev does not yet: its Mean over a non-float column is a plain
-        # sum, which keeps the NaN after eviction)
+        # each recovers once the NaN leaves, as for a float column (MeanAbsDev
+        # through its Mean's refold, issue #178)
         @test got.w_x_median[4] == 3 && got.w_x_quantile_75[4] == 4
+        @test got.w_x_meanabsdev[4] == 1
     end
     # a Union or abstract column need have no `zero` for MeanAbsDev's scan
     for T in (Union{Int,Float32}, Real, Any)

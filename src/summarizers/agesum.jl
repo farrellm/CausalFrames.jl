@@ -137,6 +137,9 @@ function combine!(dest::AgeSumState{N,C,A,M}, a::AgeSumState{N,C,A,M},
     dest.n, dest.s1, dest.s2, dest.missings = n, s1, s2, missings
     return nothing
 end
+# A plain S1 or S2 gone nonfinite asks, as the sum family's plain total does
+# (`plainnonfinite`, issue #178).
+@inline needsrefold(st::AgeSumState) = plainnonfinite(st.s1) || plainnonfinite(st.s2)
 value(st::AgeSumState{N,C,A,M}) where {N,C,A,M} =
     NamedTuple{(N,),Tuple{maybemissing(A, M)}}((
         M && st.missings > 0 ? missing : st.s2,))

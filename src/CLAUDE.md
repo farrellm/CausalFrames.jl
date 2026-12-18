@@ -369,7 +369,13 @@ design rationale and performance constraints behind each module.
     counts a real ±Inf/NaN input: that evicts cleanly, and asking while it is
     live would refold on every eviction. While an overflowing stretch is live,
     every eviction does refold, as for the co-moment (#147): an accepted cost,
-    reached at ordinary magnitudes only in `Float16`/`Float32`
+    reached at ordinary magnitudes only in `Float16`/`Float32`. A plain
+    total (a Union or abstract column, or `BigFloat`; `AgeSumState`'s
+    `S₁`/`S₂` too) has no counters, so it asks whenever it is nonfinite
+    (`plainnonfinite`, issue #178) and refolds on every eviction while a NaN
+    or ±Inf row is live; a concrete non-float total folds the check to
+    `false`. Don't compensate these instead: the float storage would change
+    the output type away from `Base.sum`'s
   - a `Missing`-admitting accumulator type sets the flag `M` and folds at the
     non-missing type, counting `missing` terms as the compensated storage
     counts nonfinites, so the accumulator stays invertible. `Union{Missing,_}`

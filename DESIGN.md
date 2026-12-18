@@ -2736,7 +2736,21 @@ undo either, so the state asks to be **refolded** instead:
   a plain `Σ|term|` (see "Summarizers"), and never on that random walk;
   `SumPower(x, 2)` asks as often as the variance on Cauchy steps, `Sum` 20 to
   200 times less often. `AgeWeightedSum` asks on `Sum`'s test, so as often as
-  `Sum`.
+  `Sum`. Both also ask once a total or `Σ|term|` is no longer finite
+  (issue #161): they fold finite terms only, so that is an overflow, which
+  `peak > 2^10 · Inf` never caught. A real `±Inf`/`NaN` input does not ask,
+  since its counters evict it exactly; while an overflowing stretch is live
+  every eviction refolds, which only `Float16`/`Float32`, or totals near
+  `floatmax(Float64)`, reach;
+- a sum over a column with no single float type (`Union{Int, Float64}`,
+  `Real`, `Any`; also `BigFloat`) keeps a plain total, with no counters to
+  take a `NaN` or `±Inf` back out, so it stayed `NaN` once such a row had
+  gone. Its windowed state asks whenever that total, or `AgeWeightedSum`'s
+  `S₁`/`S₂`, is not finite (issue #178), so it refolds on every eviction while
+  the row is live: a cost only these already-boxed columns pay. Compensating
+  them would fix the type at a float, where `Base.sum` keeps the column's own
+  (`3` for `Union{Int, Float64}[1, 2]`), and a concrete non-float total never
+  asks, so its check compiles away.
 
 `Skewness` and `Kurtosis` are dependents over `Count()` and the unexported
 `CentralMoments{c}`, the fourth-order, one-column sibling of `CoMoment`,
