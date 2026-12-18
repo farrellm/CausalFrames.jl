@@ -137,6 +137,9 @@ function combine!(dest::AgeSumState{N,C,A,M}, a::AgeSumState{N,C,A,M},
     dest.n, dest.s1, dest.s2, dest.missings = n, s1, s2, missings
     return nothing
 end
+# A plain S1 or S2 gone nonfinite asks, as the sum family's plain total does
+# (`plainnonfinite`, issue #178).
+@inline needsrefold(st::AgeSumState) = plainnonfinite(st.s1) || plainnonfinite(st.s2)
 value(st::AgeSumState{N,C,A,M}) where {N,C,A,M} =
     NamedTuple{(N,),Tuple{maybemissing(A, M)}}((
         M && st.missings > 0 ? missing : st.s2,))
@@ -198,9 +201,16 @@ end
     st.n == 0 && (st.newest = Int8(0))
     return nothing
 end
-# A mag gone negative or to zero under round-off asks too.
+# A mag gone negative or to zero under round-off asks too, and so does an
+# overflow, as in the sum family's `accrefold` (issue #161): S1, S2 and mag
+# fold finite terms only, so a nonfinite total or mag is finite terms gone
+# past floatmax (or `pairsubprod`'s Inf - Inf), never a real ±Inf/NaN input,
+# which the counters hold and eviction removes.
 @inline needsrefold(st::CompensatedAgeSumState{N,C,A,M,W}) where {N,C,A,M,W} =
-    W && st.peak > convert(A, REFOLDRATIO) * st.mag
+    W && (
+        !isfinite(st.mag) || !isfinite(st.s1.total) || !isfinite(st.s2.total) ||
+        st.peak > convert(A, REFOLDRATIO) * st.mag
+    )
 function combine!(dest::CompensatedAgeSumState{N,C,A,M,W},
     a::CompensatedAgeSumState{N,C,A,M,W},
     b::CompensatedAgeSumState{N,C,A,M,W}) where {N,C,A,M,W}
