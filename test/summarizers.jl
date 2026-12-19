@@ -1879,21 +1879,16 @@ end
             @test isinf(got.w_x_sum[n])
             fresh = rolled(df[(n+1):end, :], w)
             @test isequal(got[(2n+1):end, :], fresh[(n+1):end, :])
+            w isa Bars && @test got.w_x_sum[end] === T(n)
         end
     end
-    @test rolled(
-        DataFrame(time = 1:200, x = [fill(Float16(1000), 100); fill(Float16(1), 100)],
-            y = ones(Float16, 200)),
-        Bars(100),
-    ).w_x_sum[end] === Float16(100)
 
     # a real ±Inf or NaN input is counted, not an overflow: it never asks while
     # live (which would refold on every eviction), and evicts cleanly
     intypes = (time = Int, x = Float64, y = Float64)
-    rows = [(time = i, x = sin(i), y = cos(i)) for i in 1:30]
-    rows[10] = (time = 10, x = Inf, y = 1.0)
-    rows[11] = (time = 11, x = -Inf, y = 1.0)
-    rows[12] = (time = 12, x = NaN, y = 1.0)
+    xs = sin.(1:30)
+    xs[10:12] .= (Inf, -Inf, NaN)
+    rows = [(time = i, x = xs[i], y = cos(i)) for i in 1:30]
     for s in (Sum(:x), SumPower(:x, 2), DotProduct(:x, :y), AgeWeightedSum(:x))
         st = CausalFrames.freshwindowed(s, intypes)
         asks = map(eachindex(rows)) do i
@@ -1903,7 +1898,6 @@ end
         end
         @test !any(asks)
     end
-    xs = getfield.(rows, :x)
     got = DataFrame(
         load(Context(1, 31),
             readtable((time = collect(1:30), x = xs)) |>
@@ -2990,28 +2984,22 @@ end
         @test got.w_x_meanabsdev[4] == 1
     end
     # a Union or abstract column need have no `zero` for MeanAbsDev's scan
+    mad3(x) = DataFrame(
+        load(Context(1, 6),
+            readtable(DataFrame(time = 1:5, x = x)) |>
+            addrollingcolumns((w = Bars(3),), MeanAbsDev(:x))),
+    )
     for T in (Union{Int,Float32}, Real, Any)
-        df = DataFrame(time = 1:5, x = T[1, 2.5f0, 4, 3, 8])
-        got = DataFrame(
-            load(Context(1, 6),
-                readtable(df) |> addrollingcolumns((w = Bars(3),), MeanAbsDev(:x))),
-        )
-        want = DataFrame(
-            load(Context(1, 6),
-                readtable(DataFrame(time = 1:5, x = Float64.(df.x))) |>
-                addrollingcolumns((w = Bars(3),), MeanAbsDev(:x))),
-        )
+        x = T[1, 2.5f0, 4, 3, 8]
+        got, want = mad3(x), mad3(Float64.(x))
         @test all(ismissing, got.w_x_meanabsdev[1:2])
         @test got.w_x_meanabsdev[3:5] ≈ want.w_x_meanabsdev[3:5]
     end
-    # the throw names the summarizer: unreachable, since a column admitting
-    # no float counts no NaN
-    @test_throws ArgumentError(
-        "MeanAbsDev: a NaN was counted in a column without one",
-    ) CausalFrames.nanof(Int, "MeanAbsDev")
+    # unreachable, since a column admitting no float counts no NaN
+    @test_throws ArgumentError CausalFrames.nanof(Int)
     for (V, F) in ((Float32, Float32), (Union{Int,Float32}, Float32),
         (Union{Missing,Int,Float16}, Float16), (Real, Float64), (Any, Float64))
-        @test @inferred(CausalFrames.nanof(V, "Quantile")) isa F
+        @test @inferred(CausalFrames.nanof(V)) isa F
     end
 end
 

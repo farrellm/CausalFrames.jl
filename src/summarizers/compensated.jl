@@ -116,27 +116,20 @@ end
 @inline accmerge(a::Tracked{A}, b::Tracked{A}) where {A} =
     Tracked{A}(compmerge(a.sum, b.sum), max(a.peak, b.peak), a.mag + b.mag)
 @inline accvalue(s::Tracked) = compvalue(s.sum)
-# A mag gone negative or to zero under round-off asks too. So does a total or
-# mag gone to ±Inf or NaN (issue #161): both add finite terms only, so that is
-# finite terms overflowing, and peak > REFOLDRATIO·Inf would never ask, leaving
-# the window at Inf after the overflowing terms had gone. Not `compsound`,
-# which also counts a real ±Inf/NaN input: that one evicts cleanly, and asking
-# while it is live would refold on every eviction. While an overflowing stretch
-# is live every eviction refolds (O(window) each), as for the co-moment
-# (issue #147); past Float16/Float32, only totals near floatmax(Float64) do.
+# A mag gone negative or to zero under round-off asks too, and so does an
+# overflow (issue #161): mag and the totals fold finite terms only, so a
+# nonfinite one is finite terms gone past floatmax, which peak > R·Inf never
+# catches. Not `compsound`: a real ±Inf/NaN input evicts cleanly, and asking
+# while it is live would refold on every eviction. DESIGN.md has the costs.
+@inline trackedrefold(peak::A, mag::A, totals::A...) where {A} =
+    !isfinite(mag) || any(!isfinite, totals) || peak > convert(A, REFOLDRATIO) * mag
 @inline accrefold(s) = plainnonfinite(s)
-@inline accrefold(s::Tracked{A}) where {A} =
-    !isfinite(s.mag) || !isfinite(s.sum.total) || s.peak > convert(A, REFOLDRATIO) * s.mag
+@inline accrefold(s::Tracked) = trackedrefold(s.peak, s.mag, s.sum.total)
 
-# A plain total (a Union or abstract column's, which `compensable` excludes, or
-# BigFloat's) holding a NaN or ±Inf: no counter can take it back out, so a
-# NaN row's eviction leaves NaN - NaN = NaN and an Inf's Inf - Inf (issue #178).
-# The windowed state asks for a refold instead, every eviction while such a
-# row (or an overflow) is live: O(window) each, paid only by these columns,
-# which box every value already. Not a Compensated storage, whose float type
-# would change the output's (`Base.sum` over `Union{Int,Float64}[1, 2]` is
-# the Int 3). For a concrete non-float total the `isa` folds to `false`, and
-# the group's refold check compiles away.
+# A plain total (a Union or abstract column's, or BigFloat's) has no counter to
+# take a NaN or ±Inf back out, so it asks while holding one (issue #178;
+# DESIGN.md says why it isn't compensated instead). For a concrete non-float
+# total the `isa` folds to `false`, and the group's refold check compiles away.
 @inline plainnonfinite(x) = x isa AbstractFloat && !isfinite(x)
 
 # Carry an accumulator into a wider storage. A plain total enters a compensated

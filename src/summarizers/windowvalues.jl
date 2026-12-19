@@ -181,7 +181,7 @@ fresh(s::MeanAbsDev{C}, ::NamedTuple) where {C} =
     V0 = absdevtype(T, nonmissingtype(A))
     V = maybemissing(V0, M)
     M && st.missings > 0 && return NamedTuple{(N,),Tuple{V}}((missing,))
-    st.nans > 0 && return NamedTuple{(N,),Tuple{V}}((nanof(V0, "MeanAbsDev"),))
+    st.nans > 0 && return NamedTuple{(N,),Tuple{V}}((nanof(V0),))
     # mean is present here, but the compiler can't know it; the test splits
     # the Union
     ismissing(mean) && return NamedTuple{(N,),Tuple{V}}((missing,))
@@ -196,10 +196,12 @@ end
 # When 1.10 support is dropped, consider going back to `sum(x -> abs(x - m), v)`:
 # re-check JET and the allocation tests, and benchmark it against this loop
 # (`@simd` measured slightly faster than `sum` at windows of 14 to 1,000 rows).
+# The scan starts from the first value, not `zero`, which a Union or abstract
+# column (`Union{Int,Float32}`, `Real`) need not have (issue #164).
 @inline function absdevmean(v::AbstractVector, m)
-    isconcretetype(eltype(v)) || return absdevany(v, m)
-    s = zero(abs(zero(eltype(v)) - m))
-    @simd for i in eachindex(v)
+    i0 = firstindex(v)
+    s = abs(@inbounds(v[i0]) - m)
+    @simd for i in (i0+1):lastindex(v)
         @inbounds s += abs(v[i] - m)
     end
     return s / length(v)
@@ -213,15 +215,6 @@ absdevtype(::Type{T}, ::Type{F}) where {T,F} =
     Base.promote_op(absdevterm, T, F)
 absdevtype(::Type{Union{}}, ::Type{F}) where {F} = Union{}
 
-# A Union or abstract column (`Union{Int,Float32}`, `Real`) need have no
-# `zero` to start from or type by (issue #164): start from the first value and
-# type by inference. Its values are not stored inline as one concrete type, so
-# the `@simd` loop would not vectorize them anyway.
+# A Union or abstract column has no `zero` to type the scan by, so it is
+# typed by inference.
 @inline absdevterm(x, m) = abs(x - m) / 1
-@noinline function absdevany(v::AbstractVector, m)
-    s = abs(first(v) - m)
-    for i in (firstindex(v)+1):lastindex(v)
-        s += abs(v[i] - m)
-    end
-    return s / length(v)
-end

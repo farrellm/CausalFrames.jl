@@ -288,29 +288,10 @@ fresh(m::Median{C}, ::NamedTuple) where {C} =
     M && st.missings > 0 &&
         return NamedTuple{NS,NTuple{K,V}}(ntuple(_ -> missing, Val(K)))
     st.nans > 0 &&
-        return NamedTuple{NS,NTuple{K,V}}(ntuple(_ -> nanof(V0, "Quantile"), Val(K)))
+        return NamedTuple{NS,NTuple{K,V}}(ntuple(_ -> nanof(V0), Val(K)))
     vs = st.vals
     return NamedTuple{NS,NTuple{K,V}}(map(p -> orderstat(vs, p, Val(I)), PS))
 end
-
-# The NaN to report for a window holding one, in the value type V. NaNs are
-# counted per value, so V need not be a float (issue #164): a `Union` column
-# (`Union{Int,Float64}`) takes its first float member's NaN, an abstract one
-# (`Real`, `Any`) a Float64 NaN. A column admitting no float counts no NaN,
-# so the throw is unreachable. The Union recurses on `.a`/`.b` because
-# `Base.uniontypes` does not constant-fold.
-@inline function nanof(::Type{V}, op) where {V}
-    F = nantype(V)
-    F === nothing && nannotfloat(op)
-    return F(NaN)
-end
-@inline nantype(::Type{V}) where {V} =
-    V <: AbstractFloat ? V :
-    V isa Union ? something(nantype(V.a), nantype(V.b), Some(nothing)) :
-    Float64 <: V ? Float64 : nothing
-# (Naming V would print a type, whose `show` JET reports as runtime dispatch.)
-@noinline nannotfloat(op::String) =
-    throw(ArgumentError(op * ": a NaN was counted in a column without one"))
 
 @inline orderstat(v::Vector, p::Float64, ::Val{:linear}) = linearquantile(v, p)
 @inline orderstat(v::Vector, p::Float64, ::Val{:nearestrank}) =

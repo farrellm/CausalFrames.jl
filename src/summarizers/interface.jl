@@ -413,3 +413,23 @@ end
 @inline freshall!(states::Tuple) = map(fresh!, states)
 
 @inline maybemissing(::Type{A}, M::Bool) where {A} = M ? Union{Missing,A} : A
+
+# The NaN a value-holding summarizer (`Quantile`, `MeanAbsDev`) reports for a
+# window holding one, in its value type V: the inverse of `isnanvalue`. NaNs are
+# counted per value, so V need not be a float (issue #164): a `Union` column
+# (`Union{Int,Float64}`) takes its first float member's NaN, an abstract one
+# (`Real`, `Any`) a Float64 NaN. A column admitting no float counts no NaN, so
+# the throw is unreachable. The Union recurses on `.a`/`.b` because
+# `Base.uniontypes` does not constant-fold.
+@inline function nanof(::Type{V}) where {V}
+    F = nantype(V)
+    F === nothing && nannotfloat()
+    return F(NaN)
+end
+@inline nantype(::Type{V}) where {V} =
+    V <: AbstractFloat ? V :
+    V isa Union ? something(nantype(V.a), nantype(V.b), Some(nothing)) :
+    Float64 <: V ? Float64 : nothing
+# (Naming V would print a type, whose `show` JET reports as runtime dispatch.)
+@noinline nannotfloat() =
+    throw(ArgumentError("summarize: a NaN was counted in a column without one"))
