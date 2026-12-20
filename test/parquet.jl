@@ -692,6 +692,47 @@ end
           Parquet2.nrowgroups(Parquet2.Dataset(ducksmall))
 end
 
+@testset "readparquet closes its DuckDB connection" begin
+    # issue #168: the connection, statements and results go when the read
+    # ends, however it ends, not when the garbage collector gets to them
+    dir = mktempdir()
+    path = writeparquetfile(joinpath(dir, "t.parquet"),
+        DataFrame(time = 1:10, x = float.(1:10)))
+    producer(path, ctx; sort = false) = CausalFrames.parquetproducer(Val(:duckdb),
+        CausalFrames.SourceClip(ctx, path, "parquet file", nothing, nothing,
+            false, false, nothing), sort, 1_000_000)
+    released(q) = q.con === nothing && isempty(q.handles)
+    # read to the end, stopped past the window, sorted in SQL or in Julia
+    for (ctx, sort) in ((Context(0, 100), false), (Context(0, 5), false),
+        (Context(0, 100), true), (Context(0.0, 100.0), true))
+        q = producer(path, ctx; sort)
+        while q() !== nothing
+        end
+        @test released(q)
+    end
+    # abandoned by its reader, as by `head`
+    q = producer(path, Context(0, 100))
+    @test q() isa DataFrame
+    CausalFrames.abandon!(CausalFrames.ChunkSource(q))
+    @test released(q)
+    @test q() === nothing
+    # abandoned before its first pull: no query is ever run
+    q = producer(path, Context(0, 100))
+    CausalFrames.abandon!(CausalFrames.ChunkSource(q))
+    @test q() === nothing
+    @test released(q)
+    # failed mid-read
+    unsorted = writeparquetfile(joinpath(dir, "unsorted.parquet"),
+        DataFrame(time = [3, 1, 2], x = [1.0, 2.0, 3.0]))
+    q = producer(unsorted, Context(0, 100))
+    @test_throws ArgumentError q()
+    @test released(q)
+    @test DataFrame(
+        load(Context(0, 100),
+            readparquet(path; backend = :duckdb) |> head(3)),
+    ).time == 1:3
+end
+
 @testset "parquet backend selection" begin
     dir = mktempdir()
     path = writeparquetfile(joinpath(dir, "t.parquet"),

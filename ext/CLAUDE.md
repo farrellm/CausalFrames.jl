@@ -31,6 +31,10 @@ fallbacks in `src/parquet.jl` throw the `READHINT`/`WRITEHINT` message:
 
 - It must return only **non-empty** chunks — loop until a clip leaves rows or
   the source is done, since downstream code may assume a chunk has rows
+- A producer holding a resource (DuckDB's connection) releases it as soon as
+  the read ends — `clip.done`, an error, or `CausalFrames.abandon!(producer)`,
+  which `head` reaches through the `ChunkSource` — idempotently, and returns
+  `nothing` from then on without reopening it
 - Per-pull state lives in mutable struct fields, never in reassigned closure
   captures (those get boxed). The untyped fields (the reader handle, the clip's
   `time`, `rename` and `prevtime`) are per-chunk *setup* state; per-row work
@@ -112,6 +116,12 @@ error — a wrong answer is unacceptable, a slower one is fine:
 - `compression_codec` is the only `writeparquet` option this backend can
   express. The rest are Parquet2's, and are rejected with an `ArgumentError`
   rather than silently dropped, since dropping would hide a deliberate request
+- `QueryProducer` records every statement and result it makes (`track!`), and
+  `finishquery!` closes them newest first, then the connection (issue #168).
+  The write loop closes its connection after dropping the staging table.
+  DuckDB.jl 2.x's `StreamResult` fetches through the deprecated
+  `duckdb_stream_fetch_chunk` inside DuckDB.jl itself; nothing on our side
+  avoids that warning
 
 ## Parquet2 specifics
 

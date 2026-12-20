@@ -35,6 +35,7 @@ mutable struct QueryProducer{T}
     const clip::SourceClip{T}
     const sort::Bool
     const sortrows::Int # rows a sorted read sorts at a time, roughly
+    const handles::Vector{Any}  # the run's statements and results, to close
     gather::Bool        # sort in Julia, the query being unable to
     con::Any            # DuckDB connection, opened on first pull
     parts::Any          # PullCursor over the result chunks, as DataFrames
@@ -42,12 +43,42 @@ end
 
 CausalFrames.parquetproducer(::Val{:duckdb}, clip::SourceClip{T},
     sort::Bool, sortrows::Int) where {T} =
-    QueryProducer{T}(clip, sort, sortrows, false, nothing, nothing)
+    QueryProducer{T}(clip, sort, sortrows, Any[], false, nothing, nothing)
 
+# The connection is closed as soon as the read ends: run dry, past the window,
+# failed, or abandoned by its reader (`head`), rather than left to the
+# garbage collector (issue #168).
 function (p::QueryProducer)()
-    p.parts === nothing && startquery!(p)
-    return pullclipped!(p.clip, p.parts, p.gather)
+    p.clip.done && return nothing
+    out = try
+        p.parts === nothing && startquery!(p)
+        pullclipped!(p.clip, p.parts, p.gather)
+    catch
+        finishquery!(p)
+        rethrow()
+    end
+    p.clip.done && finishquery!(p)
+    return out
 end
+
+# Ends the read: closes its results and statements, newest first, then the
+# connection. Idempotent.
+function finishquery!(p::QueryProducer)
+    p.clip.done = true
+    p.parts = nothing
+    while !isempty(p.handles)
+        DBInterface.close!(pop!(p.handles))
+    end
+    if p.con !== nothing
+        DBInterface.close!(p.con)
+        p.con = nothing
+    end
+    return nothing
+end
+CausalFrames.abandon!(p::QueryProducer) = finishquery!(p)
+
+# A statement or result of the run, kept to be closed by `finishquery!`.
+track!(p::QueryProducer, h) = (push!(p.handles, h); h)
 
 # Open the connection and start the streaming scan. The window is pushed down
 # whenever the time column can be named in SQL; chunks are clipped on arrival
@@ -81,7 +112,7 @@ function startquery!(p::QueryProducer)
         end
     end
     results === nothing && (results =
-        (execstream(p.con, "SELECT $sel FROM read_parquet(?)", Any[clip.path]),))
+        (execstream(p, "SELECT $sel FROM read_parquet(?)", Any[clip.path]),))
     p.parts = PullCursor(DataFrame(t) for r in results for t in Tables.partitions(r))
     return nothing
 end
@@ -101,13 +132,19 @@ function windowresults(p::QueryProducer, col::String, sel::String)
     bounds = sorted ? sliceboundaries(p.con, clip, col, p.sortrows) : Any[]
     lows, highs = Any[clip.start; bounds], Any[bounds; clip.stop]
     order = sorted ? " ORDER BY $col, file_row_number" : ""
-    query(closed) = DBInterface.prepare(p.con,
-        "SELECT $sel FROM read_parquet(?) $(windowfilter(col, closed))$order",
-        DuckDB.StreamResult)
+    query(closed) = track!(
+        p,
+        DBInterface.prepare(p.con,
+            "SELECT $sel FROM read_parquet(?) $(windowfilter(col, closed))$order",
+            DuckDB.StreamResult),
+    )
     final = query(clip.closed)
     inner = clip.closed && length(lows) > 1 ? query(false) : final
-    slice(i) = DBInterface.execute(i == length(lows) ? final : inner,
-        Any[clip.path, lows[i], highs[i]])
+    slice(i) = track!(
+        p,
+        DBInterface.execute(i == length(lows) ? final : inner,
+            Any[clip.path, lows[i], highs[i]]),
+    )
     return sorted ? (slice(i) for i in eachindex(lows)) : (slice(1),)
 end
 
@@ -187,8 +224,12 @@ selectlist(filenames::Vector{String}, clip::SourceClip) =
 
 quotename(name::String) = "\"" * replace(name, "\"" => "\"\"") * "\""
 
-execstream(con, sql::String, params::Vector{Any}) =
-    DBInterface.execute(DBInterface.prepare(con, sql, DuckDB.StreamResult), params)
+execstream(p::QueryProducer, sql::String, params::Vector{Any}) =
+    track!(
+        p,
+        DBInterface.execute(
+            track!(p, DBInterface.prepare(p.con, sql, DuckDB.StreamResult)), params),
+    )
 
 # The file's column names, from metadata alone.
 function columnnames(con, path::String)
@@ -252,7 +293,12 @@ function writeloop(chan::Channel{DataFrame}, path::String, rowgroupsize::Int,
 (FORMAT parquet, ROW_GROUP_SIZE $rowgroupsize$compression)",
         )
     finally
-        staged && DBInterface.execute(con, "DROP TABLE IF EXISTS staged")
+        # The connection is closed even if the drop fails (issue #168).
+        try
+            staged && DBInterface.execute(con, "DROP TABLE IF EXISTS staged")
+        finally
+            DBInterface.close!(con)
+        end
     end
     return nothing
 end

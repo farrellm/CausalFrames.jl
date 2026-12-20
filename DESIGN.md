@@ -299,7 +299,13 @@ resolution is one dynamic call per run, handing a `Val` to `parquetproducer` /
 
 One in-memory DuckDB database is created lazily per process and a connection
 opened per run — a connection is single-consumer, and a pipeline may be run
-more than once (a self-join over different contexts of a `closed` read).
+more than once (a self-join over different contexts of a `closed` read). The
+reader closes its results, prepared statements and connection as soon as the
+read ends, however it ends: run dry, past the window, failed, or abandoned by
+its reader (`head`). The DuckDB sink closes its connection once the `COPY` is
+done or has failed, after dropping its staging table. The Parquet2 reader holds
+no file open: the file is memory-mapped, and the mapping, which the chunks read
+may alias, is released by the garbage collector.
 
 Both sinks reuse the CSV sink's `ChunkSink` (bounded `Channel{DataFrame}`,
 background task, `bind`ed so a writer failure surfaces at the next `put!`, the
