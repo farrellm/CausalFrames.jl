@@ -38,6 +38,10 @@ end
 # Backend hooks. These fallbacks run only when the backend is not loaded.
 parquetproducer(::Val, ::Any, ::Any, ::Any) = throw(ArgumentError(READHINT))
 parquetsink(::Val, ::Any, ::Any, ::Any, ::Any) = throw(ArgumentError(WRITEHINT))
+# Optional: rejects `writeparquet` options the backend can't express, at the
+# call. `parquetsink` must still check them, since `:auto` may resolve to
+# another backend by the time the run starts.
+checksinkoptions(::Val, ::NamedTuple) = nothing
 
 """
     readparquet(path; columns = nothing, time = nothing, rename = nothing,
@@ -141,7 +145,8 @@ yielding it downstream unchanged. Requires a backend: `using Parquet2` or
 - `kwargs...`: passed to `Parquet2.FileWriter` (`compression_codec`,
   `npages`, `metadata`, …). `compute_statistics` defaults to `["time"]`, the
   statistics `readparquet` skips by. DuckDB accepts only `compression_codec`
-  (`:zstd`, `:snappy`, `:gzip` or `:uncompressed`).
+  (`:zstd`, `:snappy`, `:gzip` or `:uncompressed`, as a `Symbol` or a string);
+  under DuckDB another option or codec is an `ArgumentError`.
 
 A parquet file is valid only once the stream is exhausted — by [`load`](@ref),
 [`scan`](@ref) or a fully drained [`stream`](@ref); an abandoned stream leaves
@@ -174,9 +179,10 @@ function writeparquet(path::AbstractString; queue::Integer = 1,
     rowgroupsize::Integer = 1_000_000, backend::Symbol = :auto, kwargs...)
     checkqueue(queue, "writeparquet")
     checkpositive(rowgroupsize, "writeparquet rowgroupsize")
-    resolvebackend(backend, :parquet2, WRITEHINT)   # eager: fail at the call site
     # A concretely typed NamedTuple, for the per-row-group splat.
     opts = values(kwargs)
+    # eager: fail at the call site
+    checksinkoptions(resolvebackend(backend, :parquet2, WRITEHINT), opts)
     return sinktransform(
         () -> parquetsink(
             resolvebackend(backend, :parquet2, WRITEHINT), String(path), Int(queue),

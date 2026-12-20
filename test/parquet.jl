@@ -680,9 +680,20 @@ end
     zstd = joinpath(dir, "zstd.parquet")
     scan(ctx, p |> writeparquet(zstd; backend = :duckdb, compression_codec = :zstd))
     @test DataFrame(load(ctx, readparquet(zstd))) == expected
-    @test_throws ArgumentError scan(ctx,
-        p |> writeparquet(joinpath(dir, "bad.parquet"); backend = :duckdb,
-            npages = 3))
+    snappy = joinpath(dir, "snappy.parquet")
+    scan(ctx, p |> writeparquet(snappy; backend = :duckdb, compression_codec = "Snappy"))
+    @test DataFrame(load(ctx, readparquet(snappy))) == expected
+    # ... at the call, before any run (issue #169): a codec outside the list
+    # never reaches the COPY statement
+    bad = joinpath(dir, "bad.parquet")
+    @test_throws ArgumentError writeparquet(bad; backend = :duckdb, npages = 3)
+    for codec in (:bogus, "zstd) TO 'x' (FORMAT csv", 1)
+        @test_throws "writeparquet compression_codec must be one of :zstd, \
+            :snappy, :gzip or :uncompressed for the DuckDB backend, got \
+            $(repr(codec))" writeparquet(bad; backend = :duckdb,
+            compression_codec = codec)
+    end
+    @test !isfile(bad)
 
     # files written by either backend carry the time statistics the Parquet2
     # reader skips by, so a narrow window reads only part of them

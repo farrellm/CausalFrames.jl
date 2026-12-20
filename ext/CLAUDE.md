@@ -26,6 +26,9 @@ fallbacks in `src/parquet.jl` throw the `READHINT`/`WRITEHINT` message:
   wrapping a `chan -> writeloop(chan, ...)`. Translate options *here*, on the
   pipeline's own task, so an unsupported one is reported when the run starts
   rather than from inside the writer task
+- optionally `checksinkoptions(::Val{:name}, opts)`, which `writeparquet` calls
+  when it is constructed so a bad option fails at the call (DuckDB's runs
+  `copyoptions`). `parquetsink` must check again: `:auto` resolves per run
 
 ## Writing a producer
 
@@ -115,7 +118,9 @@ error — a wrong answer is unacceptable, a slower one is fine:
   truncates `path` first, as every other sink does by opening it
 - `compression_codec` is the only `writeparquet` option this backend can
   express. The rest are Parquet2's, and are rejected with an `ArgumentError`
-  rather than silently dropped, since dropping would hide a deliberate request
+  rather than silently dropped, since dropping would hide a deliberate request.
+  The codec is checked against `CODECS` and only the matched constant is
+  spliced into the `COPY`: never interpolate caller text into SQL (issue #169)
 - `QueryProducer` records every statement and result it makes (`track!`), and
   `finishquery!` closes them newest first, then the connection (issue #168).
   The write loop closes its connection after dropping the staging table.

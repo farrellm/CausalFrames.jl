@@ -250,6 +250,14 @@ function CausalFrames.parquetsink(::Val{:duckdb}, path::AbstractString,
         queue, "writeparquet")
 end
 
+# Checked when `writeparquet` is called, as well as when its run starts.
+CausalFrames.checksinkoptions(::Val{:duckdb}, opts::NamedTuple) =
+    (copyoptions(opts); nothing)
+
+# The codecs `compression_codec` may name. Only one of these is ever spliced
+# into the COPY statement, never the caller's own text (issue #169).
+const CODECS = (:zstd, :snappy, :gzip, :uncompressed)
+
 # The COPY options this backend can express. Other options are Parquet2's and
 # are rejected rather than silently dropped.
 function copyoptions(opts::NamedTuple)
@@ -259,8 +267,14 @@ function copyoptions(opts::NamedTuple)
         to the Parquet2 backend (run `using Parquet2`, or pass only \
         `compression_codec`)"))
     haskey(opts, :compression_codec) || return ""
-    codec = uppercase(String(opts.compression_codec))
-    return ", COMPRESSION $codec"
+    given = opts.compression_codec
+    codec =
+        given isa Union{Symbol,AbstractString} ?
+        Symbol(lowercase(String(given))) : nothing
+    codec in CODECS || throw(ArgumentError("writeparquet compression_codec \
+        must be one of :zstd, :snappy, :gzip or :uncompressed for the DuckDB \
+        backend, got $(repr(given))"))
+    return ", COMPRESSION $(uppercase(String(codec)))"
 end
 
 function writeloop(chan::Channel{DataFrame}, path::String, rowgroupsize::Int,

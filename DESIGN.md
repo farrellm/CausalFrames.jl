@@ -330,6 +330,12 @@ stream. Keyword arguments pass through to `Parquet2.FileWriter`, where
 statistics the readers skip by; the DuckDB sink understands `compression_codec`
 (mapped onto `COPY`'s `COMPRESSION`, and it records statistics of its own) and
 rejects the other, Parquet2-specific options rather than silently dropping them.
+The codec must be one of `:zstd`, `:snappy`, `:gzip` or `:uncompressed` (as a
+`Symbol` or a string, in any case); only that validated constant is written
+into the `COPY` statement, never the caller's text. Both checks run when
+`writeparquet` is called with a backend resolving to DuckDB (the optional
+`checksinkoptions` hook), and again when the run starts, since `:auto` may
+resolve differently by then.
 
 ## Sorting a file source
 
