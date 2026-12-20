@@ -561,9 +561,13 @@ checklive!(tee::ChunkTee) =
 # --- abandoning ------------------------------------------------------------
 
 # Tell an input iterator its reader won't pull it again, so a shared run stops
-# holding chunks back for it. What a planned run hands out (an `InstanceRun`, a
-# tee side) acts on it, and a `PullCursor` passes it on; anything else is only
-# ever run directly, where nothing is shared, so it is a no-op.
+# holding chunks back for it and a file source closes its file (issue #167).
+# What a planned run hands out (an `InstanceRun`, a tee side) acts on it; a
+# `PullCursor`, a `ChunkMap` and a `ChunkSource` pass it on, the last to its
+# producer, so a run's source hears of it on the direct path as well as the
+# planned one. Anything else holds nothing to release: a no-op. Every method
+# must be idempotent, and harmless on an iterator already exhausted, since a
+# run that ends abandons its own iterator too.
 abandon!(::Any) = nothing
 function abandon!(c::PullCursor)
     c.done && return nothing
@@ -573,7 +577,10 @@ end
 function abandon!(r::InstanceRun)
     r.done && return nothing
     r.done = true
+    abandon!(r.iter)
     foreach(abandonslot!, r.instance.inputs)
     return nothing
 end
+abandon!(m::ChunkMap) = abandon!(m.upstream)
+abandon!(it::ChunkSource) = abandon!(it.produce)
 abandon!(it::ChunkSource{<:TeeSide}) = abandonside!(it.produce.tee, it.produce.side)

@@ -107,11 +107,17 @@ function (p::JLSProducer)()
     return nothing
 end
 
+# Ends the read and closes the file; idempotent, so a reader abandoning the
+# run after it ended (`head`, issue #167) is harmless.
 function finishjls!(p::JLSProducer)
     p.clip.done = true
-    p.io === nothing || close(p.io)
+    if p.io !== nothing
+        close(p.io)
+        p.io = nothing
+    end
     return nothing
 end
+abandon!(p::JLSProducer) = finishjls!(p)
 
 # Open the file and consume its header; any failure is an ArgumentError naming
 # the file.

@@ -84,6 +84,29 @@
         @test names(DataFrame(load(ctx, readjls(mid)))) == ["time", "a"]
     end
 
+    @testset "an early stop closes the file" begin
+        # issue #167: `head` abandons its input, which reaches the reader
+        # directly, through a transform and through a shared run
+        out = joinpath(dir, "early.jls")
+        src = CausalPipeline(_ -> [DataFrame(time = (10i-9):(10i), x = 1:10)
+                                   for i in 1:10])
+        ctx = Context(1, 101)
+        scan(ctx, src |> writejls(out))
+        r = readjls(out)
+        for (q, n) in ((r |> head(5), 5), (r |> filterrows(_ -> true) |> head(15), 15),
+            (r |> head(0), 0))
+            @test nrow(load(ctx, q)) == n
+            Sys.islinux() && @test openfds(out) == 0
+        end
+        # a second reader of the shared run still reads everything
+        both = merge(r |> head(5), r |> filterrows(_ -> true)) |> sharing(true)
+        @test nrow(load(ctx, both)) == 105
+        Sys.islinux() && @test openfds(out) == 0
+        # and a stream drained to the end has closed it too
+        @test sum(nrow, stream(ctx, r)) == 100
+        Sys.islinux() && @test openfds(out) == 0
+    end
+
     @testset "errors" begin
         @test_throws ArgumentError writejls(joinpath(dir, "x.jls"); queue = -1)
 

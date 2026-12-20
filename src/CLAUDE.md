@@ -62,8 +62,12 @@ design rationale and performance constraints behind each module.
   not) once the run ends or is abandoned, so operators wire up no abandoning
   of their own: only `head`, stopping while it still runs, calls `abandon!`
   (through its `PullCursor`). A tee then stops queueing for that side, and
-  abandons the run once no side is live; off the plan nothing is shared and
-  `abandon!` is a no-op. The flags'
+  abandons the run once no side is live. An `InstanceRun` also abandons its
+  own iterator, and `abandon!` passes through `PullCursor`, `ChunkMap` and
+  `ChunkSource` to the producer, so the JLS and DuckDB readers release their
+  file or connection on the direct path too (issue #167); anything else is a
+  no-op. Every method must be idempotent and harmless once exhausted, since a
+  run that ends abandons itself. The flags'
   per-operator table is in DESIGN.md's "Shared runs"; a wrong `true` is a
   silent wrong answer, so every flag is covered by `test/sharing.jl`'s
   property test. The builders (`pipesource`, `pipenode`, `pipetransform`) take
@@ -182,7 +186,8 @@ design rationale and performance constraints behind each module.
 - `src/jls.jl` — `writejls`/`readjls`, the untyped persistence pair: a header
   record then one `serialize`d DataFrame per chunk, each its own `serialize`
   call so records are independent. The sink is `ChunkSink` with a serializing
-  write loop; the source is `JLSProducer` over `clipchunk!`. It exists for
+  write loop; the source is `JLSProducer` over `clipchunk!`, whose
+  `finishjls!` (also its `abandon!`) closes the file idempotently. It exists for
   columns CSV and parquet cannot encode (fitted models), so the file is tied
   to Julia and package versions by design; it is not an interchange format
 - `src/table.jl` — `readtable`, the in-memory source, on three paths sharing

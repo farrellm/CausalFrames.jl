@@ -489,7 +489,10 @@ reads back as an empty stream. The source is a `CSVProducer`-shaped
 so its `:time` is already resolved), stopping at the first time past the
 window. There is no index to seek by, so a read costs the file's prefix up to
 `stop`, as CSV's does. The reader closes the file when it stops, whether at the
-first time past the window, at the end of the file, or on any error it raises.
+first time past the window, at the end of the file, on any error it raises, or
+when its reader abandons it (`head`; see "Shared runs"). A `for` loop over
+`stream` that `break`s has no such hook in Julia's iteration protocol, so its
+file is closed only when the `IOStream` is garbage collected.
 
 Three caveats, all of them `Serialization`'s: a file is readable only by a
 compatible Julia and compatible versions of the packages whose types it holds;
@@ -658,9 +661,9 @@ One known limitation. The sinks finalize in `chunkmap`'s once-only `flush`, and
 finalizes: its channel is never closed, its writer task blocks forever holding
 an open file, and the file is left unfinished. This is the "abandoning a
 `stream` part-way" hazard, reachable here from a fully drained `load`.
-Truncate first: `p |> head(n) |> writecsv(path)`, never the reverse. A proper
-fix needs a `close`-style hook on the chunk protocol so an abandoning consumer
-can release its upstream, which the protocol does not have.
+Truncate first: `p |> head(n) |> writecsv(path)`, never the reverse. `head`'s
+`abandon!` does reach the sink, but a sink ignores it: finalizing would have to
+decide whether a file cut short by `head` is a valid result.
 
 ## Concatenation
 
@@ -3274,7 +3277,12 @@ and #105). So evaluation plans before it runs.
   budget is spent) calls `abandon!` on its input itself. The tee then empties
   that side's queue and stops queueing for it, and abandons the run once no
   side is live. Without it, `merge(p |> head(2), p)` would queue all of `p`
-  for the `head` side.
+  for the `head` side. An abandoned run also abandons its own iterator, and
+  `abandon!` passes through a `chunkmap` and a `ChunkSource` to the producer,
+  so a file source closes what it holds (the JLS reader its file, the DuckDB
+  reader its connection) on the planned path and the direct one alike. Every
+  `abandon!` method is idempotent and harmless on an exhausted iterator, since
+  a run that ends abandons itself too.
 
 | Operator | `startfree` | `stopfree` |
 |---|---|---|
