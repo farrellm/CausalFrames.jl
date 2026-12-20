@@ -1858,6 +1858,86 @@ end
     @test !CausalFrames.needsrefold(st)
 end
 
+@testset "sum refold after finite terms overflow (issue #161)" begin
+    # Finite terms whose running total overflowed left mag and the total at
+    # Inf, and peak > REFOLDRATIO·Inf never asked, so the window stayed Inf
+    # (or NaN) after the terms had gone. Each output must match a fresh fold
+    # over the rows after the overflow.
+    ss = [Sum(:x), Mean(:x), AgeWeightedSum(:x), SumPower(:x, 2), Moment(:x, 2),
+        DotProduct(:x, :y)]
+    rolled(df, w) = DataFrame(
+        load(Context(df.time[1], df.time[end] + 1),
+            readtable(df) |> addrollingcolumns((w = w,), ss)),
+    )
+    for (big, n) in ((1e308, 2), (2.0f38, 3), (Float16(1000), 100))
+        T = typeof(big)
+        x = [fill(big, n); fill(one(T), 2n)]
+        df = DataFrame(time = eachindex(x), x = x, y = ones(T, length(x)))
+        for w in (Bars(n), n - 1)
+            got = rolled(df, w)
+            # the overflow is real while it is live
+            @test isinf(got.w_x_sum[n])
+            fresh = rolled(df[(n+1):end, :], w)
+            @test isequal(got[(2n+1):end, :], fresh[(n+1):end, :])
+            w isa Bars && @test got.w_x_sum[end] === T(n)
+        end
+    end
+
+    # a real ±Inf or NaN input is counted, not an overflow: it never asks while
+    # live (which would refold on every eviction), and evicts cleanly
+    intypes = (time = Int, x = Float64, y = Float64)
+    xs = sin.(1:30)
+    xs[10:12] .= (Inf, -Inf, NaN)
+    rows = [(time = i, x = xs[i], y = cos(i)) for i in 1:30]
+    for s in (Sum(:x), SumPower(:x, 2), DotProduct(:x, :y), AgeWeightedSum(:x))
+        st = CausalFrames.freshwindowed(s, intypes)
+        asks = map(eachindex(rows)) do i
+            CausalFrames.update!(st, rows[i])
+            i > 5 && CausalFrames.downdate!(st, rows[i-5])
+            CausalFrames.needsrefold(st)
+        end
+        @test !any(asks)
+    end
+    got = DataFrame(
+        load(Context(1, 31),
+            readtable((time = collect(1:30), x = xs)) |>
+            addrollingcolumns((w = Bars(5),), Sum(:x))),
+    ).w_x_sum
+    @test isnan(got[12]) && isinf(got[10])
+    @test all(i -> isapprox(got[i], sum(xs[(i-4):i]); atol = 1e-14), 17:30)
+end
+
+@testset "plain sums refold after a nonfinite row leaves (issue #178)" begin
+    # A column with no single float type keeps a plain total, which no counter
+    # can take a NaN or ±Inf back out of: it stayed NaN after the row had gone.
+    # Each must match the same window over the column converted to Float64.
+    ss = [Sum(:x), Mean(:x), SumPower(:x, 2), DotProduct(:x, :y), AgeWeightedSum(:x)]
+    rolled(x, w) = DataFrame(
+        load(Context(1, length(x) + 1),
+            readtable(DataFrame(time = eachindex(x), x = x, y = x)) |>
+            addrollingcolumns((w = w,), ss)),
+    )
+    vals = [1, NaN, 2, 4, Inf, 8, 3, -Inf, 5, 6, 7]
+    for T in (Union{Int,Float64}, Union{Int,Float32}, Real, Any, BigFloat)
+        x = T[(v isa Float64 && T === Union{Int,Float32} ? Float32(v) : v) for v in vals]
+        for w in (Bars(2), 1)
+            got, want = rolled(x, w), rolled(Float64.(x), w)
+            for c in propertynames(want)[4:end]
+                @test all(eachindex(vals)[2:end]) do i
+                    a, b = got[i, c], want[i, c]
+                    isfinite(b) ? a ≈ b : isequal(Float64(a), b)
+                end
+            end
+        end
+    end
+    # a concrete non-float total never asks: the group's check folds away
+    for s in (Sum(:x), AgeWeightedSum(:x)), T in (Int, Rational{Int})
+        st = CausalFrames.freshwindowed(s, (time = Int, x = T))
+        ci = first(only(code_typed(CausalFrames.needsrefold, (typeof(st),))))
+        @test ci.code[end] == Core.ReturnNode(false)
+    end
+end
+
 @testset "SumPower term specialization" begin
     # SumPower(c, 1) and SumPower(c, 2) fold terms whose exponent is in the type
     # (a move and a multiply) rather than PowerTerm's runtime `^`. That must not
@@ -2877,6 +2957,60 @@ end
             addrollingcolumns((w = 2,), MeanAbsDev(:x))),
     ).w_x_meanabsdev
     @test all(i -> got[i] ≈ mad(ys[max(1, i-2):i]), eachindex(ys))
+end
+
+@testset "order statistics count a NaN in a non-float column (issue #164)" begin
+    # NaNs are counted per value, so a Union or abstract column holding one
+    # reported it through a NaN of the column's own type, which only a float
+    # type has: it threw instead
+    ss = [Quantile(:x, 0.75; interpolation = :nearestrank), Quantile(:x, [0.25, 0.5]),
+        Median(:x), MeanAbsDev(:x)]
+    for (T, F) in ((Union{Int,Float64}, Float64), (Union{Int,Float32}, Float32),
+        (Real, Float64), (Any, Float64))
+        df = DataFrame(time = 1:4, x = T[1, F(NaN), 2, 4])
+        got = DataFrame(
+            load(Context(1, 5),
+                readtable(df) |> addrollingcolumns((w = Bars(2),), ss)),
+        )
+        for c in (:w_x_quantile_75, :w_x_quantile_25, :w_x_quantile_50, :w_x_median,
+            :w_x_meanabsdev)
+            @test all(v -> v isa AbstractFloat && isnan(v), got[2:3, c])
+        end
+        # nearest rank keeps the column's own type, so its NaN is the float member's
+        @test all(v -> v isa F, got.w_x_quantile_75[2:3])
+        # each recovers once the NaN leaves, as for a float column (MeanAbsDev
+        # through its Mean's refold, issue #178)
+        @test got.w_x_median[4] == 3 && got.w_x_quantile_75[4] == 4
+        @test got.w_x_meanabsdev[4] == 1
+    end
+    # a Union or abstract column need have no `zero` for MeanAbsDev's scan
+    mad3(x) = DataFrame(
+        load(Context(1, 6),
+            readtable(DataFrame(time = 1:5, x = x)) |>
+            addrollingcolumns((w = Bars(3),), MeanAbsDev(:x))),
+    )
+    for T in (Union{Int,Float32}, Real, Any)
+        x = T[1, 2.5f0, 4, 3, 8]
+        got, want = mad3(x), mad3(Float64.(x))
+        @test all(ismissing, got.w_x_meanabsdev[1:2])
+        @test got.w_x_meanabsdev[3:5] ≈ want.w_x_meanabsdev[3:5]
+    end
+    # unreachable, since a column admitting no float counts no NaN
+    @test_throws ArgumentError CausalFrames.nanof(Int)
+    for (V, F) in ((Float32, Float32), (Union{Int,Float32}, Float32),
+        (Union{Missing,Int,Float16}, Float16), (Real, Float64), (Any, Float64))
+        @test @inferred(CausalFrames.nanof(V)) isa F
+    end
+    # a Union of floats only, which can't convert a Float64 NaN
+    U = Union{Float16,Float32}
+    @test isnan(CausalFrames.nanof(U)) && CausalFrames.nanof(U) isa U
+    df = DataFrame(time = 1:4, x = U[1.0f0, NaN32, Float16(4), 3.0f0])
+    got = DataFrame(
+        load(Context(1, 5),
+            readtable(df) |> addrollingcolumns((w = Bars(2),),
+                Quantile(:x, 0.5; interpolation = :nearestrank))),
+    ).w_x_quantile_50
+    @test all(isnan, got[2:3]) && got[4] == 3
 end
 
 @testset "WindowValues" begin

@@ -137,6 +137,8 @@ function combine!(dest::AgeSumState{N,C,A,M}, a::AgeSumState{N,C,A,M},
     dest.n, dest.s1, dest.s2, dest.missings = n, s1, s2, missings
     return nothing
 end
+# A plain S1 or S2 asks as the sum family's plain total does (issue #178).
+@inline needsrefold(st::AgeSumState) = accrefold(st.s1) || accrefold(st.s2)
 value(st::AgeSumState{N,C,A,M}) where {N,C,A,M} =
     NamedTuple{(N,),Tuple{maybemissing(A, M)}}((
         M && st.missings > 0 ? missing : st.s2,))
@@ -198,9 +200,10 @@ end
     st.n == 0 && (st.newest = Int8(0))
     return nothing
 end
-# A mag gone negative or to zero under round-off asks too.
+# As the sum family's `trackedrefold` (issue #161); an S2 overflow may also
+# show as `pairsubprod`'s Inf - Inf.
 @inline needsrefold(st::CompensatedAgeSumState{N,C,A,M,W}) where {N,C,A,M,W} =
-    W && st.peak > convert(A, REFOLDRATIO) * st.mag
+    W && trackedrefold(st.peak, st.mag, st.s1.total, st.s2.total)
 function combine!(dest::CompensatedAgeSumState{N,C,A,M,W},
     a::CompensatedAgeSumState{N,C,A,M,W},
     b::CompensatedAgeSumState{N,C,A,M,W}) where {N,C,A,M,W}

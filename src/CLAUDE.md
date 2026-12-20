@@ -362,7 +362,13 @@ design rationale and performance constraints behind each module.
     `|term|` (`peak`) and a plain live `Σ|term|` (`mag`) and asks for a
     refold, as the co-moment does, once `peak > REFOLDRATIO · mag`
     (`REFOLDRATIO` lives in `compensated.jl`, shared by both). Only the
-    windowed state tracks: on every path it cost `summarize` up to 24%
+    windowed state tracks: on every path it cost `summarize` up to 24%. An
+    overflowed total or `mag` asks too (`trackedrefold`, issue #161), but
+    don't test `compsound` there: a live real ±Inf would refold on every
+    eviction. A plain total (a Union or abstract column, or `BigFloat`) has no
+    counters, so it asks whenever it is nonfinite (`plainnonfinite`, #178);
+    don't compensate it instead, as the float storage would change the output
+    type away from `Base.sum`'s. DESIGN.md has the costs of both
   - a `Missing`-admitting accumulator type sets the flag `M` and folds at the
     non-missing type, counting `missing` terms as the compensated storage
     counts nonfinites, so the accumulator stays invertible. `Union{Missing,_}`
@@ -398,7 +404,11 @@ design rationale and performance constraints behind each module.
     TA-Lib's cost. It deliberately does not read `SortedValues`, whose
     insert/delete cost twice the whole indicator at short windows (DESIGN.md
     has the numbers). Its value is borrowed and `combine!` swaps a scratch
-    vector, as for `SortedValues`
+    vector, as for `SortedValues`. A Union or abstract column need have no
+    `zero`, so the scan starts from the first value and its type comes from
+    `promote_op` (`absdevterm`, issue #164); a NaN counted there (and in
+    `Quantile`) is reported as the column's first float member's NaN, or
+    `Float64`'s for an abstract column (`nanof`)
   - row terms (`name => f`, a `ColumnSpec`) are virtual input columns, not a
     summarizer feature: a constructor builds the summarizer over `name` and
     hands the specs to `withterms`, which wraps it in the inert `Termed`

@@ -196,9 +196,12 @@ end
 # When 1.10 support is dropped, consider going back to `sum(x -> abs(x - m), v)`:
 # re-check JET and the allocation tests, and benchmark it against this loop
 # (`@simd` measured slightly faster than `sum` at windows of 14 to 1,000 rows).
+# The scan starts from the first value, not `zero`, which a Union or abstract
+# column (`Union{Int,Float32}`, `Real`) need not have (issue #164).
 @inline function absdevmean(v::AbstractVector, m)
-    s = zero(abs(zero(eltype(v)) - m))
-    @simd for i in eachindex(v)
+    i0 = firstindex(v)
+    s = abs(@inbounds(v[i0]) - m)
+    @simd for i in (i0+1):lastindex(v)
         @inbounds s += abs(v[i] - m)
     end
     return s / length(v)
@@ -207,5 +210,11 @@ end
 # The scan's type from the value and mean types, so `value` needs no inference
 # of the scan itself. An all-missing column (T = Union{}) has no scan to type,
 # so its output is Missing.
-absdevtype(::Type{T}, ::Type{F}) where {T,F} = typeof(abs(zero(T) - zero(F)) / 1)
+absdevtype(::Type{T}, ::Type{F}) where {T,F} =
+    isconcretetype(T) && isconcretetype(F) ? typeof(abs(zero(T) - zero(F)) / 1) :
+    Base.promote_op(absdevterm, T, F)
 absdevtype(::Type{Union{}}, ::Type{F}) where {F} = Union{}
+
+# A Union or abstract column has no `zero` to type the scan by, so it is
+# typed by inference.
+@inline absdevterm(x, m) = abs(x - m) / 1

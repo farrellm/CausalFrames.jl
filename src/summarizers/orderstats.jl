@@ -293,11 +293,6 @@ fresh(m::Median{C}, ::NamedTuple) where {C} =
     return NamedTuple{NS,NTuple{K,V}}(map(p -> orderstat(vs, p, Val(I)), PS))
 end
 
-# Only a float column counts NaNs, so the fallback is unreachable.
-@inline nanof(::Type{V}) where {V<:AbstractFloat} = V(NaN)
-@noinline nanof(::Type{V}) where {V} =
-    throw(ArgumentError("Quantile: a NaN was counted in a column without one"))
-
 @inline orderstat(v::Vector, p::Float64, ::Val{:linear}) = linearquantile(v, p)
 @inline orderstat(v::Vector, p::Float64, ::Val{:nearestrank}) =
     @inbounds v[nearestrank(length(v), p)]
