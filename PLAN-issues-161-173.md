@@ -1,10 +1,17 @@
-# Plan: resolving issues #161–#173
+# Plan: resolving issues #161–#173, #180 and #181
 
 All 13 issues were checked against `master` at 7634e90. Every reported defect is
 real, and the code paths match the issues' line references. Two of the
 suggested fixes need changing (#161 and #170, marked **⚠** below). The issues
 fall into five PRs. Each issue gets its own commit inside its PR, and each PR
 targets `master`.
+
+#180 and #181 were found while working on PR 2 and were checked against
+`master` at b13b1c4. They form a sixth PR. Both are real, and both reach
+further than their issues say (see PR 6).
+
+**Status (2026-12-20):** PR 1 is merged as #177 and PR 2 as #179, which also
+fixed #178. PRs 3–6 remain.
 
 | PR | Branch | Issues | Size | Touches |
 |----|--------|--------|------|---------|
@@ -13,11 +20,13 @@ targets `master`.
 | 3 | `fix/source-resource-cleanup` | #167, #168, #169 | M | `share.jl`, `jls.jl`, `ext/CausalFramesDuckDBExt.jl`, `parquet.jl` |
 | 4 | `fix/argument-validation` | #166, #170, #171, #172 | M | `rowwise.jl`, `models.jl`, `fill.jl`, `summarize.jl`, `columns.jl`, `join.jl`, `sourceclip.jl`, `csv.jl`, `parquet.jl` |
 | 5 | `chore/design-exports-precompile` | #173 | S | DESIGN.md, `precompile.jl` |
+| 6 | `fix/abstract-column-summarizers` | #180, #181 | L | `summarizers/compensated.jl`, `sums.jl`, `agesum.jl`, `comoment.jl`, `centralmoments.jl`, `regression.jl`, DESIGN.md |
 
 **Order.** PR 1 goes first: it is the most invasive change and fixes a design
 invariant. PR 4 lands after PR 1 because both edit `sourceclip.jl` (#172's
 `rename` check sits near the time checks). PRs 2, 3 and 5 are independent and
-can go in parallel. PR 5 goes last, so its precompile workload covers what the
+can go in parallel. PR 6 builds on PR 2 (merged) and is independent of PRs 3
+and 4. PR 5 goes last, after PR 6, so its precompile workload covers what the
 earlier PRs changed.
 
 **Every PR** must:
@@ -27,9 +36,9 @@ earlier PRs changed.
 - format before each commit (the Stop hook misses files committed mid-turn);
 - run one Julia process at a time.
 
-Changes on hot paths (PRs 1 and 2) are benchmarked before and after: A/B two
+Changes on hot paths (PRs 1, 2 and 6) are benchmarked before and after: A/B two
 worktrees and swap the run order each round. Changes to compile behaviour
-(PR 5, and any new `@generated` code or type parameter) are checked with
+(PRs 5 and 6, and any new `@generated` code or type parameter) are checked with
 `timed_runtests.jl`, because compile time may not regress.
 
 ---
@@ -395,6 +404,134 @@ the PR description.
 
 ---
 
+## PR 6 — Summarizers over Union, abstract and BigFloat columns
+
+#180 goes first: until it is fixed, `Real` and `Any` co-moments throw, so #181's
+fix can't be tested on them. Commit order: #180, then #181 part 3 (the Union of
+floats), then #181 parts 1 and 2 (the windowed storage).
+
+### #180 `Variance` and kin throw on a `Real` or `Any` column (bug)
+
+**Confirmed,** and `LinearRegression` throws too. The suspected cause is right,
+but it is only the first of four failures. Each one hides the next (found by
+prototyping the fix in a scratch copy):
+
+1. **`Widened` is invariant in `V`.** `value` declares `Widened{P,Any}` and
+   builds `Widened{P}(c)`, a `Widened{P,Float64}`.
+2. **`zero(Any)` has no method.** `value` calls `zero(V)` when `n <= 1`, and
+   `fresh!` and `downdate!` call `zero(T)`.
+3. **`shapeof` takes its type from the runtime tuple.** One row gives the
+   integer triple `(0, 0, 0)`, and `convert(Int, NaN)` is an `InexactError`.
+4. **`regstats` computes at `Vc = Any`**, where `Vc(NaN)` and `zero(Vc)` fail.
+
+**Fix:**
+- Build the declared type: `Widened{P,V}(c)` in `comoment.jl`,
+  `Widened{P,NTuple{3,V}}(m)` in `centralmoments.jl`, and `Widened{P,A}(…)` for
+  `WidePairTerm` in `sums.jl`, which has the same pattern. Prefer this to a
+  `convert` method between `Widened` instances: it is local, and concrete
+  columns compile to the same code.
+- Replace `zero(T)`/`zero(V)` in the two moment states with `convert(T, 0)`, as
+  their constructors already do.
+- Have `shapeof` return its NaN at a float type (`float(V)`).
+- In the regression, when `nonmissingtype(W)` is not concrete, take `Vc` from
+  the promoted float type of the values actually read, behind a `@noinline`
+  barrier. Not a fixed `Float64`, which would round a `BigFloat` held in an
+  `Any` column. The concrete path must not change.
+
+With the first two in place, the prototype matched the `Float64` results for
+`Variance`, `Std`, `Correlation`, `Skewness` and `Kurtosis`, under `summarize`
+and `addrollingcolumns`, except for the one-row `Skewness`/`Kurtosis` of
+failure 3. The fixes for failures 3 and 4 are not prototyped.
+
+**Output type:** these columns come out with eltype `Any`, as `Mean` over a
+`Real` column already does. Keep that.
+
+**Tests** (`summarizers`): `Real` and `Any` columns against the same data as
+`Float64`, for all six summarizers plus `LinearRegression` (one and two
+predictors, with and without an intercept), under `summarize` and
+`addrollingcolumns`. Include one row, a window that empties, a NaN row and a
+`missing` row.
+
+### #181 Windowed sums and co-moments keep a dominant row's residue (bug: silently wrong values)
+
+**Confirmed** for `Sum`, `Mean`, `AgeWeightedSum` and `Variance`. With a
+`Bars(4)` window just past a `1e30` row, a `Union{Int,Float64}` `Sum` gives
+`0.0` where `Float64` gives `20.0`, and `Variance` gives `0.0` where `Float64`
+gives `8.67`. `BigFloat` does the same after `1e90`.
+
+**Part 3: a Union of float types throws.** This is wider than the issue says.
+`Union{Float32,Float64}` fails for every summarizer built on these states:
+`Sum`, `Mean`, `SumPower`, `AgeWeightedSum`, `MeanAbsDev`, `Variance`, `Std`,
+`Correlation`, `Skewness`, `Kurtosis` and `LinearRegression`.
+
+**⚠ Promote instead of finding a plain zero.** The issue proposes plain storage
+with a valid zero. Folding at the promoted float type is simpler and better:
+`Union{Float32,Float64}` folds at `Float64`, in the existing compensated
+storage.
+- It needs no new zero, and parts 1 and 2 never arise for these columns.
+- It breaks no existing output type, because these calls throw today. The output
+  is `Float64`, the type `Base.sum` gives for mixed values.
+- The reason not to compensate `Union{Int,Float64}` (`Base.sum` keeps
+  `Union{Int,Float64}[1, 2]` at the integer `3`) doesn't apply: every member is
+  a float.
+
+Implementation: a helper that recurses on `T.a`/`T.b` (not `Base.uniontypes`,
+see memory), applied where `accumfresh`, `agesumfresh`, `comomentfresh` and
+`centralfresh` strip `Missing`. `compensable` also requires `isconcretetype(T)`.
+The prototype matched `Float64` for all eleven summarizers, sliding and not.
+
+**Parts 1 and 2: residue, and the refold cost while a NaN is live.**
+- **Sums over a Union or abstract column that admits a float:** the issue's
+  "tracked" storage, i.e. the plain total (so the output type is unchanged) plus
+  nonfinite counters, `peak` and `mag`. It asks through the existing
+  `trackedrefold` rule, so overflow (#161) is covered too. It is returned by
+  `trackedstorage` only; `accstorage`, and so `summarize`, is unchanged.
+- **`BigFloat` sums:** the issue's "counters" storage, which fixes part 2 only.
+  Tracking cost 285 ns per row against 166. The residue past a gap of about
+  `1e77` then remains: document it in DESIGN.md as a known limit, and say so
+  when closing #181.
+- **`AgeSumState`:** an equivalent windowed form. Its S2 needs the newest row's
+  class (`newest`), as `CompensatedAgeSumState` has.
+- **Co-moments and central moments:** track `peak` for plain storage too, with
+  `W = windowed` for any fold type that admits a float. `needsrefold` reads
+  `.total`/`.comp` and `compsound`, so it needs plain-storage methods. These
+  states already count nonfinite rows apart, so they need no counters. Plain
+  storage never recentres (`compensable(T) && …`); check that the ask alone
+  keeps the residue within bounds.
+- Remove `plainnonfinite` and its `AgeSumState` use if nothing needs them
+  afterwards.
+
+**Watch for:**
+- An `Any` column can hold values with no `isfinite` or ordering (`Complex`,
+  user types). Whatever sums today must still sum, so untracked values need a
+  fallback.
+- `peak` and `mag` in a field of type `Any` box on every row. The issue measured
+  336 B per row against 64, about 70% slower on clean `Any` data. Try `Float64`
+  fields first, and report the final numbers in the PR.
+- Integer columns must stay on plain, untracked storage.
+
+**Tests** (`summarizers` or `rolling`):
+- The issue's repros, with each column type compared against `Float64`, for
+  `Sum`, `Mean`, `SumPower`, `DotProduct`, `AgeWeightedSum`, `Variance`, `Std`,
+  `Covariance`, `Correlation` and `LinearRegression`.
+- `1e30` and `1e200` rows leaving the window, and a chunk that widens
+  `Int` to `Union{Int,Float64}` mid-stream.
+- NaN and ±Inf rows recover, and a live one does not refold per row (extend
+  PR 2's regression guard).
+- Output types are unchanged: the sum of `Union{Int,Float64}[1, 2]` is still
+  the integer `3`.
+
+**Benchmark and compile time:** concrete float and integer columns must show no
+change in runtime, allocations or compile time (`timed_runtests.jl`). Re-run the
+issue's table for the final storage, and add the two cases it didn't measure:
+`AgeWeightedSum` and compile time.
+
+**Docs:** update the #178 bullet in DESIGN.md's "Summarizers" section and the
+compensated-sum entry in `src/CLAUDE.md`; both describe the refold-while-nonfinite
+behaviour this replaces.
+
+---
+
 ## Follow-ups not covered by these PRs
 
 - **#167:** a `stream` loop that `break`s still relies on the GC finalizer to
@@ -404,3 +541,5 @@ the PR description.
   to track the deprecation warnings.
 - **#163:** hand-rolled `CausalPipeline` sources can still emit `-0.0`. This
   is documented in DESIGN.md, not enforced.
+- **#181:** `BigFloat` windowed sums keep a residue once a row exceeds the rest
+  by more than the precision (about 77 digits), if PR 6 ships "counters" there.
