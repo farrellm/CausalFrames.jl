@@ -419,7 +419,8 @@ end
 # counted per value, so V need not be a float (issue #164): a `Union` column
 # (`Union{Int,Float64}`) takes its first float member's NaN, an abstract one
 # (`Real`, `Any`) a Float64 NaN. A column admitting no float counts no NaN, so
-# the throw is unreachable. The Union recurses on `.a`/`.b` because
+# the throw is unreachable. The Union is tested first, since one of floats only
+# is itself `<: AbstractFloat`, and recurses on `.a`/`.b` because
 # `Base.uniontypes` does not constant-fold.
 @inline function nanof(::Type{V}) where {V}
     F = nantype(V)
@@ -427,8 +428,8 @@ end
     return F(NaN)
 end
 @inline nantype(::Type{V}) where {V} =
-    V <: AbstractFloat ? V :
     V isa Union ? something(nantype(V.a), nantype(V.b), Some(nothing)) :
+    V <: AbstractFloat ? V :
     Float64 <: V ? Float64 : nothing
 # (Naming V would print a type, whose `show` JET reports as runtime dispatch.)
 @noinline nannotfloat() =

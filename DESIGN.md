@@ -2747,7 +2747,7 @@ undo either, so the state asks to be **refolded** instead:
   take a `NaN` or `±Inf` back out, so it stayed `NaN` once such a row had
   gone. Its windowed state asks whenever that total, or `AgeWeightedSum`'s
   `S₁`/`S₂`, is not finite (issue #178), so it refolds on every eviction while
-  the row is live: a cost only these already-boxed columns pay. Compensating
+  the row is live: a cost only these columns pay. Compensating
   them would fix the type at a float, where `Base.sum` keeps the column's own
   (`3` for `Union{Int, Float64}[1, 2]`), and a concrete non-float total never
   asks, so its check compiles away.

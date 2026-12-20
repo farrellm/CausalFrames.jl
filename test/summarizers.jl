@@ -3001,6 +3001,16 @@ end
         (Union{Missing,Int,Float16}, Float16), (Real, Float64), (Any, Float64))
         @test @inferred(CausalFrames.nanof(V)) isa F
     end
+    # a Union of floats only, which can't convert a Float64 NaN
+    U = Union{Float16,Float32}
+    @test isnan(CausalFrames.nanof(U)) && CausalFrames.nanof(U) isa U
+    df = DataFrame(time = 1:4, x = U[1.0f0, NaN32, Float16(4), 3.0f0])
+    got = DataFrame(
+        load(Context(1, 5),
+            readtable(df) |> addrollingcolumns((w = Bars(2),),
+                Quantile(:x, 0.5; interpolation = :nearestrank))),
+    ).w_x_quantile_50
+    @test all(isnan, got[2:3]) && got[4] == 3
 end
 
 @testset "WindowValues" begin
