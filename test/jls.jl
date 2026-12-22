@@ -102,6 +102,24 @@
         both = merge(r |> head(5), r |> filterrows(_ -> true)) |> sharing(true)
         @test nrow(load(ctx, both)) == 105
         Sys.islinux() && @test openfds(out) == 0
+        # run directly, through operators that hold their inputs themselves
+        r2 = readjls(cp(out, joinpath(dir, "early2.jls")))
+        renamed = r2 |> addcolumns(row -> (; y = row.x)) |> selectcolumns(:time, :y)
+        for (q, n) in (
+            (r |> head(30) |> head(5), 5),
+            (concatenate(r, r2) |> head(5), 5),
+            (merge(r, r2; batchsize = 1) |> head(5), 5),
+            (asofjoin(r, renamed; tolerance = 5) |> head(5), 5),
+            (addrollingcolumns(r, (w = 2,), Sum(:x); from = r2) |> head(5), 5),
+            (intervalize(r, r2, Count()) |> head(5), 5),
+            (r |> writejls(joinpath(dir, "cut.jls")) |> head(5), 5),
+            # the left side ends first, leaving the right undrained
+            (asofjoin(readtable(DataFrame(time = 1:2)), renamed; tolerance = 5), 2),
+        )
+            @test nrow(load(ctx, q)) == n
+            Sys.islinux() && @test openfds(out) == 0
+            Sys.islinux() && @test openfds(joinpath(dir, "early2.jls")) == 0
+        end
         # and a stream drained to the end has closed it too
         @test sum(nrow, stream(ctx, r)) == 100
         Sys.islinux() && @test openfds(out) == 0

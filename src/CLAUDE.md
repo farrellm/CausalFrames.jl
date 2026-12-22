@@ -63,11 +63,15 @@ design rationale and performance constraints behind each module.
   of their own: only `head`, stopping while it still runs, calls `abandon!`
   (through its `PullCursor`). A tee then stops queueing for that side, and
   abandons the run once no side is live. An `InstanceRun` also abandons its
-  own iterator, and `abandon!` passes through `PullCursor`, `ChunkMap` and
-  `ChunkSource` to the producer, so the JLS and DuckDB readers release their
-  file or connection on the direct path too (issue #167); anything else is a
-  no-op. Every method must be idempotent and harmless once exhausted, since a
-  run that ends abandons itself. The flags'
+  own iterator, and `abandon!` passes through `PullCursor`, `ChunkMap`,
+  `SinkGuard`, `ChunkSource` and `HeadProducer` to the producer, so the JLS
+  and DuckDB readers release their file or connection on the direct path too
+  (issue #167). There a node of several inputs comes wrapped in a `DirectRun`,
+  which abandons the inputs it opened as an `InstanceRun` does (`concatenate`
+  drops an exhausted one, `dropinput!`, so its buffers go); a unary node
+  isn't wrapped, so one with an iterator or producer of its own needs an
+  `abandon!` method. Anything else is a no-op. Every method must be idempotent
+  and harmless once exhausted, since a run that ends abandons itself. The flags'
   per-operator table is in DESIGN.md's "Shared runs"; a wrong `true` is a
   silent wrong answer, so every flag is covered by `test/sharing.jl`'s
   property test. The builders (`pipesource`, `pipenode`, `pipetransform`) take

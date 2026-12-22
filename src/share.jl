@@ -193,6 +193,10 @@ end
 openinput(ins::RunInputs, i::Int) = openslot!(ins.instance.inputs[i])
 ninputs(ins::RunInputs) = length(ins.instance.inputs)
 
+# Input i is exhausted, so it needs no abandoning. Only a direct run acts on
+# it, letting go of the iterator and whatever it buffers.
+dropinput!(::PipelineInputs, ::Int) = nothing
+
 # Input i's context, from what a node's `contexts` gave.
 inputcontext(cs, i::Int) = cs isa Context ? cs : cs[i]
 
@@ -216,18 +220,33 @@ function istree!(seen::Vector{CausalPipeline}, @nospecialize(p::CausalPipeline))
 end
 
 # What an operator's `run` reaches its inputs through, run directly: the node,
-# and its inputs' contexts.
+# its inputs' contexts and, for its `DirectRun`, the inputs opened so far.
 struct DirectInputs <: PipelineInputs
     node::CausalPipeline
     contexts::Any
+    opened::Union{Nothing,Vector{Any}}  # nothing for a node without a DirectRun
 end
 
-openinput(ins::DirectInputs, i::Int) =
-    opendirect(ins.node.inputs[i], inputcontext(ins.contexts, i))
+function openinput(ins::DirectInputs, i::Int)
+    it = opendirect(ins.node.inputs[i], inputcontext(ins.contexts, i))
+    ins.opened === nothing || (ins.opened[i] = it)
+    return it
+end
 ninputs(ins::DirectInputs) = length(ins.node.inputs)
+function dropinput!(ins::DirectInputs, i::Int)
+    ins.opened === nothing || (ins.opened[i] = nothing)
+    return nothing
+end
 
-opendirect(@nospecialize(p::CausalPipeline), ctx::Context) =
-    p.run(ctx, DirectInputs(p, p.contexts(ctx)))
+# Only a node with several inputs is wrapped in a `DirectRun`: a unary
+# operator's iterator passes `abandon!` to its input itself, for free.
+function opendirect(@nospecialize(p::CausalPipeline), ctx::Context)
+    n = length(p.inputs)
+    n < 2 && return p.run(ctx, DirectInputs(p, p.contexts(ctx), nothing))
+    opened = Vector{Any}(nothing, n)
+    return DirectRun(p.run(ctx, DirectInputs(p, p.contexts(ctx), opened)), opened,
+        false)
+end
 
 # Visits the nodes after everything reading them (reverse postorder), so a
 # node's requests are all known when it is planned, and passes each instance's
@@ -477,6 +496,26 @@ function Base.iterate(r::InstanceRun, state...)
     return (c::DataFrame, s)
 end
 
+# `InstanceRun`'s counterpart for a node of several inputs run directly: once
+# its chunks end, or their reader abandons them, every input it opened is
+# abandoned, since the operator's iterator reaches at most one of them (a
+# join's right side sits in its state).
+mutable struct DirectRun
+    const iter::Any    # erased, as in InstanceRun
+    const opened::Vector{Any}  # by input; nothing if unopened or dropped
+    done::Bool
+end
+
+Base.IteratorSize(::Type{DirectRun}) = Base.SizeUnknown()
+Base.eltype(::Type{DirectRun}) = DataFrame
+
+function Base.iterate(r::DirectRun, state...)
+    next = iterate(r.iter, state...)
+    next === nothing && (abandon!(r); return nothing)
+    c, s = next
+    return (c::DataFrame, s)
+end
+
 # A side's view of the shared run: the rows of its own context. The run's
 # context is the union, so a side starts later (the lead-in dropped as
 # `warmup` drops it) or stops earlier (`cutstop`), or neither.
@@ -562,12 +601,14 @@ checklive!(tee::ChunkTee) =
 
 # Tell an input iterator its reader won't pull it again, so a shared run stops
 # holding chunks back for it and a file source closes its file (issue #167).
-# What a planned run hands out (an `InstanceRun`, a tee side) acts on it; a
-# `PullCursor`, a `ChunkMap` and a `ChunkSource` pass it on, the last to its
-# producer, so a run's source hears of it on the direct path as well as the
-# planned one. Anything else holds nothing to release: a no-op. Every method
-# must be idempotent, and harmless on an iterator already exhausted, since a
-# run that ends abandons its own iterator too.
+# What a planned run hands out (an `InstanceRun`, a tee side) acts on it, as
+# does a `DirectRun`; a `PullCursor`, a `ChunkMap`, a `SinkGuard` and a
+# `ChunkSource` pass it on, the last to its producer (`head`'s passes it on
+# again), so a run's source hears of it on the direct path as well as the
+# planned one. Anything else is a no-op, so a unary operator with an iterator
+# or producer of its own needs a method. Every method must be idempotent, and
+# harmless on an iterator already exhausted, since a run that ends abandons its
+# own iterator too.
 abandon!(::Any) = nothing
 function abandon!(c::PullCursor)
     c.done && return nothing
@@ -579,6 +620,13 @@ function abandon!(r::InstanceRun)
     r.done = true
     abandon!(r.iter)
     foreach(abandonslot!, r.instance.inputs)
+    return nothing
+end
+function abandon!(r::DirectRun)
+    r.done && return nothing
+    r.done = true
+    abandon!(r.iter)
+    foreach(abandon!, r.opened)
     return nothing
 end
 abandon!(m::ChunkMap) = abandon!(m.upstream)

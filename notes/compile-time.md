@@ -785,3 +785,21 @@ Runtime: two worktrees, `-t1`, 6 rounds with the first side swapped,
 minimums: geomean 0.989 over 11 benchmarks, identical allocations,
 `rowwise/addcolumns` 0.91 (the names are now a literal, not collected per
 chunk).
+
+## `DirectRun`
+
+Issue #167's follow-up wraps a directly run node of several inputs in a
+`DirectRun`, so that `abandon!` reaches every input it opened. Its fields are
+erased, so it adds no compile per input type: a trace of 14 fresh `asofjoin`,
+`futurejoin`, `merge`, `concatenate`, `intervalize`, `addrollingcolumns` and
+`head` calls gained four entries, two of them `iterate(::DirectRun, …)` at
+about 10 ms each, once per session. The harness's compile time was
+4.16–4.31 s before (4 runs) and 4.29–4.82 s after (3 runs), with identical
+outputs.
+
+Runtime, at `-t1` over 4 alternating rounds from two worktrees: geometric mean
+of minimums 0.998 over `join/asof`, `join/asof-keyed`, `merge/interleaved`,
+`merge/shifted`, `intervalize/keyless` and `rowwise/head`, with
+`rowwise/filterrows` as control. The last two rounds were noisy. Allocation
+counts rose by 83–88 per run for the joins and `intervalize`, and by about 12%
+for `merge`, which emits many small chunks.

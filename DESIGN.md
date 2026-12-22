@@ -674,8 +674,9 @@ finalizes: its channel is never closed, its writer task blocks forever holding
 an open file, and the file is left unfinished. This is the "abandoning a
 `stream` part-way" hazard, reachable here from a fully drained `load`.
 Truncate first: `p |> head(n) |> writecsv(path)`, never the reverse. `head`'s
-`abandon!` does reach the sink, but a sink ignores it: finalizing would have to
-decide whether a file cut short by `head` is a valid result.
+`abandon!` does reach the sink, which passes it upstream but does not finalize
+its own file: that would have to decide whether a file cut short by `head` is a
+valid result.
 
 ## Concatenation
 
@@ -3290,9 +3291,11 @@ and #105). So evaluation plans before it runs.
   that side's queue and stops queueing for it, and abandons the run once no
   side is live. Without it, `merge(p |> head(2), p)` would queue all of `p`
   for the `head` side. An abandoned run also abandons its own iterator, and
-  `abandon!` passes through a `chunkmap` and a `ChunkSource` to the producer,
-  so a file source closes what it holds (the JLS reader its file, the DuckDB
-  reader its connection) on the planned path and the direct one alike. Every
+  `abandon!` passes through a `chunkmap`, a sink, a `head` and a `ChunkSource`
+  to the producer, so a file source closes what it holds (the JLS reader its
+  file, the DuckDB reader its connection) on the planned path and the direct
+  one alike. Run directly, a node of several inputs is wrapped in a
+  `DirectRun`, which likewise abandons every input it opened. Every
   `abandon!` method is idempotent and harmless on an exhausted iterator, since
   a run that ends abandons itself too.
 
