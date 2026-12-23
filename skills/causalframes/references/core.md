@@ -152,3 +152,34 @@ produced — the way to run a pipeline ending in a writer such as
 `writecsv`. Chunks are validated as by `load`.
 
 The curried form ends a chain: `p |> scan(ctx)` is `scan(ctx, p)`.
+
+---
+
+    runchunks(ctx::Context, p::CausalPipeline) -> iterator of DataFrames
+    runchunks(ctx::Context) -> (CausalPipeline -> iterator of DataFrames)
+
+Evaluate `p` over `ctx` incrementally, yielding the pipeline's own chunks. For
+code building on CausalFrames: a `CausalPipeline` whose `run` serves
+another pipeline, or a loop draining one with progress. To read data, use
+`load` or `stream`.
+
+The chunks are what a `CausalPipeline`'s `run` returns: non-empty DataFrames
+whose `:time` is non-decreasing within and across chunks. Unlike `stream`, it
+neither looks a chunk ahead nor copies, and it skips the checks `load` and
+`stream` make of a source of your own. The iterator is single-pass. A chunk may
+share its columns with the source's table or with another reader, so don't
+mutate it.
+
+```julia
+ticks = readtable(DataFrame(time = [1, 2, 3], x = [1.0, 2.0, 3.0]))
+logged = CausalPipeline() do ctx
+    println("running over ", ctx.start, " to ", ctx.stop)
+    runchunks(ctx, ticks)
+end
+sum(nrow, runchunks(Context(0, 3), logged))
+
+# output
+
+running over 0 to 3
+2
+```
