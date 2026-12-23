@@ -193,6 +193,10 @@ end
 openinput(ins::RunInputs, i::Int) = openslot!(ins.instance.inputs[i])
 ninputs(ins::RunInputs) = length(ins.instance.inputs)
 
+# Input i is exhausted, so it needs no abandoning. Only a direct run acts on
+# it, letting go of the iterator and whatever it buffers.
+dropinput!(::PipelineInputs, ::Int) = nothing
+
 # Input i's context, from what a node's `contexts` gave.
 inputcontext(cs, i::Int) = cs isa Context ? cs : cs[i]
 
@@ -216,18 +220,33 @@ function istree!(seen::Vector{CausalPipeline}, @nospecialize(p::CausalPipeline))
 end
 
 # What an operator's `run` reaches its inputs through, run directly: the node,
-# and its inputs' contexts.
+# its inputs' contexts and, for its `NodeRun`, the inputs opened so far.
 struct DirectInputs <: PipelineInputs
     node::CausalPipeline
     contexts::Any
+    opened::Union{Nothing,Vector{Any}}  # nothing for a node without a NodeRun
 end
 
-openinput(ins::DirectInputs, i::Int) =
-    opendirect(ins.node.inputs[i], inputcontext(ins.contexts, i))
+function openinput(ins::DirectInputs, i::Int)
+    it = opendirect(ins.node.inputs[i], inputcontext(ins.contexts, i))
+    ins.opened === nothing || (ins.opened[i] = it)
+    return it
+end
 ninputs(ins::DirectInputs) = length(ins.node.inputs)
+function dropinput!(ins::DirectInputs, i::Int)
+    ins.opened === nothing || (ins.opened[i] = nothing)
+    return nothing
+end
 
-opendirect(@nospecialize(p::CausalPipeline), ctx::Context) =
-    p.run(ctx, DirectInputs(p, p.contexts(ctx)))
+# A source or a `pipetransform` operator passes `abandon!` on itself, for free.
+# Any other node may hold its inputs in its state, where `abandon!` doesn't
+# reach them, so it is wrapped in a `NodeRun`.
+function opendirect(@nospecialize(p::CausalPipeline), ctx::Context)
+    p.run isa Union{SourceRun,UnaryRun,PassRun} &&
+        return p.run(ctx, DirectInputs(p, p.contexts(ctx), nothing))
+    ins = DirectInputs(p, p.contexts(ctx), Vector{Any}(nothing, length(p.inputs)))
+    return NodeRun(ins, p.run(ctx, ins), false)
+end
 
 # Visits the nodes after everything reading them (reverse postorder), so a
 # node's requests are all known when it is planned, and passes each instance's
@@ -435,8 +454,10 @@ function openslot!(s::RunSlot)
     return s.iter
 end
 
-runinstance(inst::RunInstance) =
-    InstanceRun(inst, inst.node.run(inst.ctx, RunInputs(inst)), false)
+function runinstance(inst::RunInstance)
+    ins = RunInputs(inst)
+    return NodeRun(ins, inst.node.run(inst.ctx, ins), false)
+end
 
 # The slot's reader won't pull again: abandon what it was handed, or, never
 # opened, keep its run's other readers from holding chunks for it. A run whose
@@ -456,25 +477,24 @@ function abandonslot!(s::RunSlot)
     return nothing
 end
 
-# A planned run's chunks. Once they end, or their reader abandons them, the
-# operator won't open or pull its inputs again, so every input slot is
-# abandoned: a run a slot shares stops holding chunks back for it, opened or
-# not. So no operator wires up abandoning of its own; only one stopping early
-# while it still runs (`head`) abandons its input itself.
-mutable struct InstanceRun
-    const instance::RunInstance
+# A node's chunks, planned or run directly. Once they end, or their reader
+# abandons them, the operator won't open or pull its inputs again, so all of
+# them are abandoned (`abandoninputs!`). So no operator wires up abandoning of
+# its own; only one stopping early while it still runs (`head`) abandons its
+# input itself.
+mutable struct NodeRun
+    const ins::PipelineInputs
     const iter::Any    # erased, so a run's type never nests its inputs'
     done::Bool
 end
 
-Base.IteratorSize(::Type{InstanceRun}) = Base.SizeUnknown()
-Base.eltype(::Type{InstanceRun}) = DataFrame
+Base.IteratorSize(::Type{NodeRun}) = Base.SizeUnknown()
+Base.eltype(::Type{NodeRun}) = DataFrame
 
-function Base.iterate(r::InstanceRun, state...)
+function Base.iterate(r::NodeRun, state...)
     next = iterate(r.iter, state...)
     next === nothing && (abandon!(r); return nothing)
-    c, s = next
-    return (c::DataFrame, s)
+    return next::Tuple{DataFrame,Any}
 end
 
 # A side's view of the shared run: the rows of its own context. The run's
@@ -561,19 +581,31 @@ checklive!(tee::ChunkTee) =
 # --- abandoning ------------------------------------------------------------
 
 # Tell an input iterator its reader won't pull it again, so a shared run stops
-# holding chunks back for it. What a planned run hands out (an `InstanceRun`, a
-# tee side) acts on it, and a `PullCursor` passes it on; anything else is only
-# ever run directly, where nothing is shared, so it is a no-op.
-abandon!(::Any) = nothing
+# holding chunks back for it and a file source closes its file (issue #167).
+# Wrappers pass it on, down to a source's producer. The fallback is a no-op, so
+# a `pipetransform` operator with an iterator or producer of its own needs a
+# method. Every method must be idempotent, and harmless on an iterator already
+# exhausted, since a run that ends abandons its own iterator too. Called about
+# once per run, the methods over parametric types don't specialize: each
+# operator's closures would compile a copy.
+abandon!(@nospecialize(::Any)) = nothing
 function abandon!(c::PullCursor)
     c.done && return nothing
     c.done = true
     return abandon!(c.iter)
 end
-function abandon!(r::InstanceRun)
+function abandon!(r::NodeRun)
     r.done && return nothing
     r.done = true
-    foreach(abandonslot!, r.instance.inputs)
+    abandon!(r.iter)
+    abandoninputs!(r.ins)
     return nothing
 end
+abandon!(@nospecialize(m::ChunkMap)) = abandon!(m.upstream)
+abandon!(@nospecialize(it::ChunkSource)) = abandon!(it.produce)
 abandon!(it::ChunkSource{<:TeeSide}) = abandonside!(it.produce.tee, it.produce.side)
+
+# Every input slot of a planned run, opened or not, since a run it shares holds
+# chunks back for it either way; the inputs a direct run has opened.
+abandoninputs!(ins::RunInputs) = foreach(abandonslot!, ins.instance.inputs)
+abandoninputs!(ins::DirectInputs) = foreach(abandon!, ins.opened)

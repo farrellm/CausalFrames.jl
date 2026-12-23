@@ -136,6 +136,7 @@ mutable struct HeadProducer{U}
     remaining::Int
 end
 HeadProducer(upstream, n::Int) = HeadProducer(PullCursor(upstream), n)
+abandon!(@nospecialize(p::HeadProducer)) = abandon!(p.upstream)
 
 function (p::HeadProducer)()
     if p.remaining <= 0

@@ -26,11 +26,18 @@ fallbacks in `src/parquet.jl` throw the `READHINT`/`WRITEHINT` message:
   wrapping a `chan -> writeloop(chan, ...)`. Translate options *here*, on the
   pipeline's own task, so an unsupported one is reported when the run starts
   rather than from inside the writer task
+- optionally `checksinkoptions(::Val{:name}, opts)`, which `writeparquet` calls
+  when it is constructed so a bad option fails at the call (DuckDB's runs
+  `copyoptions`). `parquetsink` must check again: `:auto` resolves per run
 
 ## Writing a producer
 
 - It must return only **non-empty** chunks — loop until a clip leaves rows or
   the source is done, since downstream code may assume a chunk has rows
+- A producer holding a resource (DuckDB's connection) releases it as soon as
+  the read ends — `clip.done`, an error, or `CausalFrames.abandon!(producer)`,
+  which `head` reaches through the `ChunkSource` — idempotently, and returns
+  `nothing` from then on without reopening it
 - Per-pull state lives in mutable struct fields, never in reassigned closure
   captures (those get boxed). The untyped fields (the reader handle, the clip's
   `time`, `rename` and `prevtime`) are per-chunk *setup* state; per-row work
@@ -111,7 +118,17 @@ error — a wrong answer is unacceptable, a slower one is fine:
   truncates `path` first, as every other sink does by opening it
 - `compression_codec` is the only `writeparquet` option this backend can
   express. The rest are Parquet2's, and are rejected with an `ArgumentError`
-  rather than silently dropped, since dropping would hide a deliberate request
+  rather than silently dropped, since dropping would hide a deliberate request.
+  The codec is checked against `CODECS` and only the matched constant is
+  spliced into the `COPY`: never interpolate caller text into SQL (issue #169)
+- Every streaming query of a `QueryProducer` goes through its `prepare!` and
+  `execute!`, so `finishquery!` can close the open result, the statements and
+  the connection (issue #168); `execute!` closes the previous, drained result,
+  so a sorted read of many slices holds one at a time. The write loop closes
+  its connection, which drops the temporary staging table with it.
+  DuckDB.jl 2.x's `StreamResult` fetches through the deprecated
+  `duckdb_stream_fetch_chunk` inside DuckDB.jl itself; nothing on our side
+  avoids that warning
 
 ## Parquet2 specifics
 

@@ -215,7 +215,8 @@ yielding it downstream unchanged. Requires a backend: `using Parquet2` or
 - `kwargs...`: passed to `Parquet2.FileWriter` (`compression_codec`,
   `npages`, `metadata`, …). `compute_statistics` defaults to `["time"]`, the
   statistics `readparquet` skips by. DuckDB accepts only `compression_codec`
-  (`:zstd`, `:snappy`, `:gzip` or `:uncompressed`).
+  (`:zstd`, `:snappy`, `:gzip` or `:uncompressed`, as a `Symbol` or a string);
+  under DuckDB another option or codec is an `ArgumentError`.
 
 A parquet file is valid only once the stream is exhausted — by `load`,
 `scan` or a fully drained `stream`; an abandoned stream leaves

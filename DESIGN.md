@@ -299,7 +299,13 @@ resolution is one dynamic call per run, handing a `Val` to `parquetproducer` /
 
 One in-memory DuckDB database is created lazily per process and a connection
 opened per run — a connection is single-consumer, and a pipeline may be run
-more than once (a self-join over different contexts of a `closed` read).
+more than once (a self-join over different contexts of a `closed` read). The
+reader closes its results, prepared statements and connection as soon as the
+read ends, however it ends: run dry, past the window, failed, or abandoned by
+its reader (`head`). The DuckDB sink closes its connection, and with it
+its temporary staging table, once the `COPY` is done or has failed. The Parquet2 reader holds
+no file open: the file is memory-mapped, and the mapping, which the chunks read
+may alias, is released by the garbage collector.
 
 Both sinks reuse the CSV sink's `ChunkSink` (bounded `Channel{DataFrame}`,
 background task, `bind`ed so a writer failure surfaces at the next `put!`, the
@@ -324,6 +330,12 @@ stream. Keyword arguments pass through to `Parquet2.FileWriter`, where
 statistics the readers skip by; the DuckDB sink understands `compression_codec`
 (mapped onto `COPY`'s `COMPRESSION`, and it records statistics of its own) and
 rejects the other, Parquet2-specific options rather than silently dropping them.
+The codec must be one of `:zstd`, `:snappy`, `:gzip` or `:uncompressed` (as a
+`Symbol` or a string, in any case); only that validated constant is written
+into the `COPY` statement, never the caller's text. Both checks run when
+`writeparquet` is called with a backend resolving to DuckDB (the optional
+`checksinkoptions` hook), and again when the run starts, since `:auto` may
+resolve differently by then.
 
 ## Sorting a file source
 
@@ -489,7 +501,10 @@ reads back as an empty stream. The source is a `CSVProducer`-shaped
 so its `:time` is already resolved), stopping at the first time past the
 window. There is no index to seek by, so a read costs the file's prefix up to
 `stop`, as CSV's does. The reader closes the file when it stops, whether at the
-first time past the window, at the end of the file, or on any error it raises.
+first time past the window, at the end of the file, on any error it raises, or
+when its reader abandons it (`head`; see "Shared runs"). A `for` loop over
+`stream` that `break`s has no such hook in Julia's iteration protocol, so its
+file is closed only when the `IOStream` is garbage collected.
 
 Three caveats, all of them `Serialization`'s: a file is readable only by a
 compatible Julia and compatible versions of the packages whose types it holds;
@@ -658,9 +673,10 @@ One known limitation. The sinks finalize in `chunkmap`'s once-only `flush`, and
 finalizes: its channel is never closed, its writer task blocks forever holding
 an open file, and the file is left unfinished. This is the "abandoning a
 `stream` part-way" hazard, reachable here from a fully drained `load`.
-Truncate first: `p |> head(n) |> writecsv(path)`, never the reverse. A proper
-fix needs a `close`-style hook on the chunk protocol so an abandoning consumer
-can release its upstream, which the protocol does not have.
+Truncate first: `p |> head(n) |> writecsv(path)`, never the reverse. `head`'s
+`abandon!` does reach the sink, which passes it upstream but does not finalize
+its own file: that would have to decide whether a file cut short by `head` is a
+valid result.
 
 ## Concatenation
 
@@ -3274,7 +3290,14 @@ and #105). So evaluation plans before it runs.
   budget is spent) calls `abandon!` on its input itself. The tee then empties
   that side's queue and stops queueing for it, and abandons the run once no
   side is live. Without it, `merge(p |> head(2), p)` would queue all of `p`
-  for the `head` side.
+  for the `head` side. An abandoned run also abandons its own iterator, and
+  `abandon!` passes down to the source's producer, so a file source closes what
+  it holds (the JLS reader its file, the DuckDB reader its connection) on the
+  planned path and the direct one alike. Run directly, a node that may hold its
+  inputs in its state (any but a source or a `pipetransform` operator) is
+  wrapped as a planned one is, and abandons every input it opened. Every
+  `abandon!` method is idempotent and harmless on an exhausted iterator, since
+  a run that ends abandons itself too.
 
 | Operator | `startfree` | `stopfree` |
 |---|---|---|

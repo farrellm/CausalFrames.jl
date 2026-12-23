@@ -57,13 +57,19 @@ design rationale and performance constraints behind each module.
   lone slot reads its run directly; several read a `ChunkTee`, which queues
   per side only the rows that side's `SideClip` keeps (`copycols = false`
   indexes, the `writecsv` hand-off argument), so a side starting later queues
-  none of the lead-in. A planned run's chunks come wrapped in an
-  `InstanceRun`, which abandons every input slot (`abandonslot!`, opened or
-  not) once the run ends or is abandoned, so operators wire up no abandoning
+  none of the lead-in. A planned run's chunks come wrapped in a
+  `NodeRun`, which abandons its own iterator and every input slot
+  (`abandonslot!`, opened or not) once the run ends or is abandoned, so operators wire up no abandoning
   of their own: only `head`, stopping while it still runs, calls `abandon!`
   (through its `PullCursor`). A tee then stops queueing for that side, and
-  abandons the run once no side is live; off the plan nothing is shared and
-  `abandon!` is a no-op. The flags'
+  abandons the run once no side is live. `abandon!` passes through `PullCursor`, `ChunkMap`, `SinkGuard`,
+  `ChunkSource` and `HeadProducer` to the producer, so the JLS and DuckDB
+  readers release their file or connection (issue #167). On the direct path the
+  `NodeRun` abandons the inputs opened so far (`concatenate` drops an exhausted
+  one, `dropinput!`, so its buffers go), and a source or `pipetransform` node
+  isn't wrapped, so one with an iterator or producer of its own needs an
+  `abandon!` method. Anything else is a no-op. Every method must be idempotent
+  and harmless once exhausted, since a run that ends abandons itself. The flags'
   per-operator table is in DESIGN.md's "Shared runs"; a wrong `true` is a
   silent wrong answer, so every flag is covered by `test/sharing.jl`'s
   property test. The builders (`pipesource`, `pipenode`, `pipetransform`) take
@@ -182,7 +188,8 @@ design rationale and performance constraints behind each module.
 - `src/jls.jl` — `writejls`/`readjls`, the untyped persistence pair: a header
   record then one `serialize`d DataFrame per chunk, each its own `serialize`
   call so records are independent. The sink is `ChunkSink` with a serializing
-  write loop; the source is `JLSProducer` over `clipchunk!`. It exists for
+  write loop; the source is `JLSProducer` over `clipchunk!`, whose
+  `finishjls!` (also its `abandon!`) closes the file idempotently. It exists for
   columns CSV and parquet cannot encode (fitted models), so the file is tied
   to Julia and package versions by design; it is not an interchange format
 - `src/table.jl` — `readtable`, the in-memory source, on three paths sharing

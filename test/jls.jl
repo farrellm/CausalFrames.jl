@@ -84,6 +84,51 @@
         @test names(DataFrame(load(ctx, readjls(mid)))) == ["time", "a"]
     end
 
+    @testset "an early stop closes the file" begin
+        # issue #167: `head` abandons its input, which reaches the reader
+        # directly, through a transform and through a shared run
+        out = joinpath(dir, "early.jls")
+        src = CausalPipeline(_ -> [DataFrame(time = (10i-9):(10i), x = 1:10)
+                                   for i in 1:10])
+        ctx = Context(1, 101)
+        scan(ctx, src |> writejls(out))
+        r = readjls(out)
+        for (q, n) in ((r |> head(5), 5), (r |> filterrows(_ -> true) |> head(15), 15),
+            (r |> head(0), 0))
+            @test nrow(load(ctx, q)) == n
+            checkclosed(out)
+        end
+        # a second reader of the shared run still reads everything
+        both = merge(r |> head(5), r |> filterrows(_ -> true)) |> sharing(true)
+        @test nrow(load(ctx, both)) == 105
+        checkclosed(out)
+        # run directly, through operators that hold their inputs themselves
+        r2 = readjls(cp(out, joinpath(dir, "early2.jls")))
+        renamed = r2 |> addcolumns(row -> (; y = row.x)) |> selectcolumns(:time, :y)
+        for (q, n) in (
+            (r |> head(30) |> head(5), 5),
+            (concatenate(r, r2) |> head(5), 5),
+            (merge(r, r2; batchsize = 1) |> head(5), 5),
+            # one input, still held in the operator's state
+            (concatenate(r) |> head(5), 5),
+            (merge(r; batchsize = 1) |> head(5), 5),
+            (warmup(r, 0, identity) |> head(5), 5),
+            (asofjoin(r, renamed; tolerance = 5) |> head(5), 5),
+            (addrollingcolumns(r, (w = 2,), Sum(:x); from = r2) |> head(5), 5),
+            (intervalize(r, r2, Count()) |> head(5), 5),
+            (r |> writejls(joinpath(dir, "cut.jls")) |> head(5), 5),
+            # the left side ends first, leaving the right undrained
+            (asofjoin(readtable(DataFrame(time = 1:2)), renamed; tolerance = 5), 2),
+        )
+            @test nrow(load(ctx, q)) == n
+            checkclosed(out)
+            checkclosed(joinpath(dir, "early2.jls"))
+        end
+        # and a stream drained to the end has closed it too
+        @test sum(nrow, stream(ctx, r)) == 100
+        checkclosed(out)
+    end
+
     @testset "errors" begin
         @test_throws ArgumentError writejls(joinpath(dir, "x.jls"); queue = -1)
 
@@ -92,7 +137,7 @@
             ctx -> [DataFrame(time = [1], a = [1]), DataFrame(time = [2], b = [2])])
         @test_throws ArgumentError scan(ctx, shifty |> writejls(joinpath(dir, "s.jls")))
         # a failed run releases the writer and its file
-        Sys.islinux() && @test openfds(joinpath(dir, "s.jls")) == 0
+        checkclosed(joinpath(dir, "s.jls"))
         failed = joinpath(dir, "failed.jls")
         checkreleased(failingsource() |> writejls(failed), failed)
 
@@ -133,9 +178,9 @@
         end
         @test_throws ArgumentError load(ctx, readjls(unsorted))
         # ... and the file is closed when they are
-        Sys.islinux() && @test openfds(unsorted) == 0
+        checkclosed(unsorted)
         # as it is for a record that is not a chunk
-        Sys.islinux() && @test openfds(notchunk) == 0
+        checkclosed(notchunk)
 
         # a truncated last record is reported as such, while the complete
         # records before it stay readable

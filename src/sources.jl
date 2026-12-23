@@ -71,6 +71,7 @@ function (p::ConcatProducer)()
         p.cursor === nothing && (p.cursor = PullCursor(openinput(p.ins, p.index)))
         chunk = pull!(p.cursor)
         if chunk === nothing
+            dropinput!(p.ins, p.index)
             p.index += 1
             p.cursor = nothing
             continue

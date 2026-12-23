@@ -785,3 +785,31 @@ Runtime: two worktrees, `-t1`, 6 rounds with the first side swapped,
 minimums: geomean 0.989 over 11 benchmarks, identical allocations,
 `rowwise/addcolumns` 0.91 (the names are now a literal, not collected per
 chunk).
+
+## `DirectRun`
+
+Issue #167's follow-up wraps a directly run node of several inputs in a
+`DirectRun`, so that `abandon!` reaches every input it opened. Its fields are
+erased, so it adds no compile per input type: a trace of 14 fresh `asofjoin`,
+`futurejoin`, `merge`, `concatenate`, `intervalize`, `addrollingcolumns` and
+`head` calls gained four entries, two of them `iterate(::DirectRun, …)` at
+about 10 ms each, once per session. The harness's compile time was
+4.16–4.31 s before (4 runs) and 4.29–4.82 s after (3 runs), with identical
+outputs.
+
+Runtime, at `-t1` over 4 alternating rounds from two worktrees: geometric mean
+of minimums 0.998 over `join/asof`, `join/asof-keyed`, `merge/interleaved`,
+`merge/shifted`, `intervalize/keyless` and `rowwise/head`, with
+`rowwise/filterrows` as control. The last two rounds were noisy. Allocation
+counts rose by 83–88 per run for the joins and `intervalize`, and by about 12%
+for `merge`, which emits many small chunks.
+
+The `/simplify` pass merged `DirectRun` and the planned path's `InstanceRun`
+into one `NodeRun`, returned the iteration tuple as is, and marked the
+`abandon!` methods over parametric types `@nospecialize`: each operator's
+closures had compiled a copy at about 5 ms. A trace of ten fresh calls (`head`,
+`filterrows`, `merge`, `concatenate`, `asofjoin`, `addrollingcolumns`,
+`intervalize`, `addsummarycolumns`) went from 176 entries and 3.56-3.63 s to 171
+and 3.08-3.19 s (2 runs each), with identical outputs. The wrapper now also
+covers one-input `merge`, `concatenate` and `warmup`, whose iterators needn't
+pass `abandon!` on.

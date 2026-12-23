@@ -35,18 +35,65 @@ mutable struct QueryProducer{T}
     const clip::SourceClip{T}
     const sort::Bool
     const sortrows::Int # rows a sorted read sorts at a time, roughly
+    const stmts::Vector{Any}  # the run's prepared statements, to close
     gather::Bool        # sort in Julia, the query being unable to
     con::Any            # DuckDB connection, opened on first pull
+    result::Any         # the open streaming result; a run has one at a time
     parts::Any          # PullCursor over the result chunks, as DataFrames
 end
 
 CausalFrames.parquetproducer(::Val{:duckdb}, clip::SourceClip{T},
     sort::Bool, sortrows::Int) where {T} =
-    QueryProducer{T}(clip, sort, sortrows, false, nothing, nothing)
+    QueryProducer{T}(clip, sort, sortrows, Any[], false, nothing, nothing, nothing)
 
+# The connection is closed as soon as the read ends: run dry, past the window,
+# failed, or abandoned by its reader (`head`), rather than left to the
+# garbage collector (issue #168).
 function (p::QueryProducer)()
-    p.parts === nothing && startquery!(p)
-    return pullclipped!(p.clip, p.parts, p.gather)
+    p.clip.done && return nothing
+    out = try
+        p.parts === nothing && startquery!(p)
+        pullclipped!(p.clip, p.parts, p.gather)
+    catch
+        finishquery!(p)
+        rethrow()
+    end
+    p.clip.done && finishquery!(p)
+    return out
+end
+
+# Ends the read: closes its result, statements and connection. Idempotent.
+function finishquery!(p::QueryProducer)
+    p.clip.done = true
+    p.parts = nothing
+    closeresult!(p)
+    foreach(DBInterface.close!, p.stmts)
+    empty!(p.stmts)
+    if p.con !== nothing
+        DBInterface.close!(p.con)
+        p.con = nothing
+    end
+    return nothing
+end
+CausalFrames.abandon!(p::QueryProducer) = finishquery!(p)
+
+function closeresult!(p::QueryProducer)
+    p.result === nothing || DBInterface.close!(p.result)
+    p.result = nothing
+    return nothing
+end
+
+# Every streaming query of the run goes through these two, so `finishquery!`
+# can close it. Executing closes the previous result, already drained, so a
+# sorted read holds one slice's at a time.
+function prepare!(p::QueryProducer, sql::String)
+    stmt = DBInterface.prepare(p.con, sql, DuckDB.StreamResult)
+    push!(p.stmts, stmt)
+    return stmt
+end
+function execute!(p::QueryProducer, stmt, params::Vector{Any})
+    closeresult!(p)
+    return p.result = DBInterface.execute(stmt, params)
 end
 
 # Open the connection and start the streaming scan. The window is pushed down
@@ -80,8 +127,11 @@ function startquery!(p::QueryProducer)
             p.gather = p.sort
         end
     end
-    results === nothing && (results =
-        (execstream(p.con, "SELECT $sel FROM read_parquet(?)", Any[clip.path]),))
+    results === nothing && (
+        results =
+            (execute!(p, prepare!(p, "SELECT $sel FROM read_parquet(?)"),
+                    Any[clip.path]),)
+    )
     p.parts = PullCursor(DataFrame(t) for r in results for t in Tables.partitions(r))
     return nothing
 end
@@ -101,12 +151,11 @@ function windowresults(p::QueryProducer, col::String, sel::String)
     bounds = sorted ? sliceboundaries(p.con, clip, col, p.sortrows) : Any[]
     lows, highs = Any[clip.start; bounds], Any[bounds; clip.stop]
     order = sorted ? " ORDER BY $col, file_row_number" : ""
-    query(closed) = DBInterface.prepare(p.con,
-        "SELECT $sel FROM read_parquet(?) $(windowfilter(col, closed))$order",
-        DuckDB.StreamResult)
+    query(closed) = prepare!(p,
+        "SELECT $sel FROM read_parquet(?) $(windowfilter(col, closed))$order")
     final = query(clip.closed)
     inner = clip.closed && length(lows) > 1 ? query(false) : final
-    slice(i) = DBInterface.execute(i == length(lows) ? final : inner,
+    slice(i) = execute!(p, i == length(lows) ? final : inner,
         Any[clip.path, lows[i], highs[i]])
     return sorted ? (slice(i) for i in eachindex(lows)) : (slice(1),)
 end
@@ -187,9 +236,6 @@ selectlist(filenames::Vector{String}, clip::SourceClip) =
 
 quotename(name::String) = "\"" * replace(name, "\"" => "\"\"") * "\""
 
-execstream(con, sql::String, params::Vector{Any}) =
-    DBInterface.execute(DBInterface.prepare(con, sql, DuckDB.StreamResult), params)
-
 # The file's column names, from metadata alone.
 function columnnames(con, path::String)
     res = DBInterface.execute(con, "SELECT * FROM read_parquet(?) LIMIT 0",
@@ -209,6 +255,14 @@ function CausalFrames.parquetsink(::Val{:duckdb}, path::AbstractString,
         queue, "writeparquet")
 end
 
+# Checked when `writeparquet` is called, as well as when its run starts.
+CausalFrames.checksinkoptions(::Val{:duckdb}, opts::NamedTuple) =
+    (copyoptions(opts); nothing)
+
+# The codecs `compression_codec` may name. Only one of these is ever spliced
+# into the COPY statement, never the caller's own text (issue #169).
+const CODECS = (:zstd, :snappy, :gzip, :uncompressed)
+
 # The COPY options this backend can express. Other options are Parquet2's and
 # are rejected rather than silently dropped.
 function copyoptions(opts::NamedTuple)
@@ -218,8 +272,12 @@ function copyoptions(opts::NamedTuple)
         to the Parquet2 backend (run `using Parquet2`, or pass only \
         `compression_codec`)"))
     haskey(opts, :compression_codec) || return ""
-    codec = uppercase(String(opts.compression_codec))
-    return ", COMPRESSION $codec"
+    given = opts.compression_codec
+    codec = Symbol(lowercase(string(given)))
+    codec in CODECS || throw(ArgumentError("writeparquet compression_codec \
+        must be one of :zstd, :snappy, :gzip or :uncompressed for the DuckDB \
+        backend, got $(repr(given))"))
+    return ", COMPRESSION $(uppercase(String(codec)))"
 end
 
 function writeloop(chan::Channel{DataFrame}, path::String, rowgroupsize::Int,
@@ -252,7 +310,8 @@ function writeloop(chan::Channel{DataFrame}, path::String, rowgroupsize::Int,
 (FORMAT parquet, ROW_GROUP_SIZE $rowgroupsize$compression)",
         )
     finally
-        staged && DBInterface.execute(con, "DROP TABLE IF EXISTS staged")
+        # Also drops the staging table, temporary to the connection (issue #168).
+        DBInterface.close!(con)
     end
     return nothing
 end

@@ -47,6 +47,10 @@ function Base.iterate(g::SinkGuard, state...)
     end
 end
 
+# Releases what is upstream of the sink; the sink's own file is left
+# unfinished (DESIGN.md, `head`).
+abandon!(@nospecialize(g::SinkGuard)) = abandon!(g.inner)
+
 function ChunkSink(writeloop, queue::Int, label::String)
     chan = Channel{DataFrame}(queue)
     task = Threads.@spawn writeloop(chan)
