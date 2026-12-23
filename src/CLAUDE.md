@@ -57,18 +57,16 @@ design rationale and performance constraints behind each module.
   lone slot reads its run directly; several read a `ChunkTee`, which queues
   per side only the rows that side's `SideClip` keeps (`copycols = false`
   indexes, the `writecsv` hand-off argument), so a side starting later queues
-  none of the lead-in. A planned run's chunks come wrapped in an
-  `InstanceRun`, which abandons every input slot (`abandonslot!`, opened or
-  not) once the run ends or is abandoned, so operators wire up no abandoning
+  none of the lead-in. A planned run's chunks come wrapped in a
+  `NodeRun`, which abandons its own iterator and every input slot
+  (`abandonslot!`, opened or not) once the run ends or is abandoned, so operators wire up no abandoning
   of their own: only `head`, stopping while it still runs, calls `abandon!`
   (through its `PullCursor`). A tee then stops queueing for that side, and
-  abandons the run once no side is live. An `InstanceRun` also abandons its
-  own iterator, and `abandon!` passes through `PullCursor`, `ChunkMap`,
-  `SinkGuard`, `ChunkSource` and `HeadProducer` to the producer, so the JLS
-  and DuckDB readers release their file or connection on the direct path too
-  (issue #167). There a node of several inputs comes wrapped in a `DirectRun`,
-  which abandons the inputs it opened as an `InstanceRun` does (`concatenate`
-  drops an exhausted one, `dropinput!`, so its buffers go); a unary node
+  abandons the run once no side is live. `abandon!` passes through `PullCursor`, `ChunkMap`, `SinkGuard`,
+  `ChunkSource` and `HeadProducer` to the producer, so the JLS and DuckDB
+  readers release their file or connection (issue #167). On the direct path the
+  `NodeRun` abandons the inputs opened so far (`concatenate` drops an exhausted
+  one, `dropinput!`, so its buffers go), and a source or `pipetransform` node
   isn't wrapped, so one with an iterator or producer of its own needs an
   `abandon!` method. Anything else is a no-op. Every method must be idempotent
   and harmless once exhausted, since a run that ends abandons itself. The flags'

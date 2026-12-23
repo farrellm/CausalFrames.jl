@@ -448,6 +448,12 @@ function openfds(path::AbstractString)
     return n
 end
 
+# Check that this process holds no descriptor on `path`, where that can be seen.
+function checkclosed(path::AbstractString)
+    Sys.islinux() && @test openfds(path) == 0
+    return nothing
+end
+
 # A source emitting one chunk and then failing: the run errors after a sink
 # downstream has already received data.
 failingsource() = CausalPipeline() do _
@@ -461,7 +467,7 @@ end
 # `path` released it.
 function checkreleased(p::CausalPipeline, path::AbstractString)
     @test_throws ArgumentError scan(Context(0, 10), p)
-    Sys.islinux() && @test openfds(path) == 0
+    checkclosed(path)
     return nothing
 end
 

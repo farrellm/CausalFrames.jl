@@ -121,9 +121,11 @@ error — a wrong answer is unacceptable, a slower one is fine:
   rather than silently dropped, since dropping would hide a deliberate request.
   The codec is checked against `CODECS` and only the matched constant is
   spliced into the `COPY`: never interpolate caller text into SQL (issue #169)
-- `QueryProducer` records every statement and result it makes (`track!`), and
-  `finishquery!` closes them newest first, then the connection (issue #168).
-  The write loop closes its connection after dropping the staging table.
+- Every streaming query of a `QueryProducer` goes through its `prepare!` and
+  `execute!`, so `finishquery!` can close the open result, the statements and
+  the connection (issue #168); `execute!` closes the previous, drained result,
+  so a sorted read of many slices holds one at a time. The write loop closes
+  its connection, which drops the temporary staging table with it.
   DuckDB.jl 2.x's `StreamResult` fetches through the deprecated
   `duckdb_stream_fetch_chunk` inside DuckDB.jl itself; nothing on our side
   avoids that warning

@@ -49,7 +49,7 @@ end
 
 # Releases what is upstream of the sink; the sink's own file is left
 # unfinished (DESIGN.md, `head`).
-abandon!(g::SinkGuard) = abandon!(g.inner)
+abandon!(@nospecialize(g::SinkGuard)) = abandon!(g.inner)
 
 function ChunkSink(writeloop, queue::Int, label::String)
     chan = Channel{DataFrame}(queue)

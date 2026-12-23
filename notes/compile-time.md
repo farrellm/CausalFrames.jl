@@ -803,3 +803,13 @@ of minimums 0.998 over `join/asof`, `join/asof-keyed`, `merge/interleaved`,
 `rowwise/filterrows` as control. The last two rounds were noisy. Allocation
 counts rose by 83–88 per run for the joins and `intervalize`, and by about 12%
 for `merge`, which emits many small chunks.
+
+The `/simplify` pass merged `DirectRun` and the planned path's `InstanceRun`
+into one `NodeRun`, returned the iteration tuple as is, and marked the
+`abandon!` methods over parametric types `@nospecialize`: each operator's
+closures had compiled a copy at about 5 ms. A trace of ten fresh calls (`head`,
+`filterrows`, `merge`, `concatenate`, `asofjoin`, `addrollingcolumns`,
+`intervalize`, `addsummarycolumns`) went from 176 entries and 3.56-3.63 s to 171
+and 3.08-3.19 s (2 runs each), with identical outputs. The wrapper now also
+covers one-input `merge`, `concatenate` and `warmup`, whose iterators needn't
+pass `abandon!` on.

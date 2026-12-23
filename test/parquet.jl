@@ -673,7 +673,7 @@ end
             failing |> writeparquet(stale; backend = wb, queue = 0))
         @test filesize(stale) <= 4
         @test_throws Exception load(ctx, readparquet(stale))
-        Sys.islinux() && @test openfds(stale) == 0
+        checkclosed(stale)
     end
 
     # DuckDB takes compression_codec and rejects the Parquet2-only options
@@ -712,7 +712,7 @@ end
     producer(path, ctx; sort = false) = CausalFrames.parquetproducer(Val(:duckdb),
         CausalFrames.SourceClip(ctx, path, "parquet file", nothing, nothing,
             false, false, nothing), sort, 1_000_000)
-    released(q) = q.con === nothing && isempty(q.handles)
+    released(q) = q.con === nothing && q.result === nothing && isempty(q.stmts)
     # read to the end, stopped past the window, sorted in SQL or in Julia
     for (ctx, sort) in ((Context(0, 100), false), (Context(0, 5), false),
         (Context(0, 100), true), (Context(0.0, 100.0), true))

@@ -302,8 +302,8 @@ opened per run — a connection is single-consumer, and a pipeline may be run
 more than once (a self-join over different contexts of a `closed` read). The
 reader closes its results, prepared statements and connection as soon as the
 read ends, however it ends: run dry, past the window, failed, or abandoned by
-its reader (`head`). The DuckDB sink closes its connection once the `COPY` is
-done or has failed, after dropping its staging table. The Parquet2 reader holds
+its reader (`head`). The DuckDB sink closes its connection, and with it
+its temporary staging table, once the `COPY` is done or has failed. The Parquet2 reader holds
 no file open: the file is memory-mapped, and the mapping, which the chunks read
 may alias, is released by the garbage collector.
 
@@ -3291,11 +3291,11 @@ and #105). So evaluation plans before it runs.
   that side's queue and stops queueing for it, and abandons the run once no
   side is live. Without it, `merge(p |> head(2), p)` would queue all of `p`
   for the `head` side. An abandoned run also abandons its own iterator, and
-  `abandon!` passes through a `chunkmap`, a sink, a `head` and a `ChunkSource`
-  to the producer, so a file source closes what it holds (the JLS reader its
-  file, the DuckDB reader its connection) on the planned path and the direct
-  one alike. Run directly, a node of several inputs is wrapped in a
-  `DirectRun`, which likewise abandons every input it opened. Every
+  `abandon!` passes down to the source's producer, so a file source closes what
+  it holds (the JLS reader its file, the DuckDB reader its connection) on the
+  planned path and the direct one alike. Run directly, a node that may hold its
+  inputs in its state (any but a source or a `pipetransform` operator) is
+  wrapped as a planned one is, and abandons every input it opened. Every
   `abandon!` method is idempotent and harmless on an exhausted iterator, since
   a run that ends abandons itself too.
 

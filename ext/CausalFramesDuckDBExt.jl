@@ -35,15 +35,16 @@ mutable struct QueryProducer{T}
     const clip::SourceClip{T}
     const sort::Bool
     const sortrows::Int # rows a sorted read sorts at a time, roughly
-    const handles::Vector{Any}  # the run's statements and results, to close
+    const stmts::Vector{Any}  # the run's prepared statements, to close
     gather::Bool        # sort in Julia, the query being unable to
     con::Any            # DuckDB connection, opened on first pull
+    result::Any         # the open streaming result; a run has one at a time
     parts::Any          # PullCursor over the result chunks, as DataFrames
 end
 
 CausalFrames.parquetproducer(::Val{:duckdb}, clip::SourceClip{T},
     sort::Bool, sortrows::Int) where {T} =
-    QueryProducer{T}(clip, sort, sortrows, Any[], false, nothing, nothing)
+    QueryProducer{T}(clip, sort, sortrows, Any[], false, nothing, nothing, nothing)
 
 # The connection is closed as soon as the read ends: run dry, past the window,
 # failed, or abandoned by its reader (`head`), rather than left to the
@@ -61,14 +62,13 @@ function (p::QueryProducer)()
     return out
 end
 
-# Ends the read: closes its results and statements, newest first, then the
-# connection. Idempotent.
+# Ends the read: closes its result, statements and connection. Idempotent.
 function finishquery!(p::QueryProducer)
     p.clip.done = true
     p.parts = nothing
-    while !isempty(p.handles)
-        DBInterface.close!(pop!(p.handles))
-    end
+    closeresult!(p)
+    foreach(DBInterface.close!, p.stmts)
+    empty!(p.stmts)
     if p.con !== nothing
         DBInterface.close!(p.con)
         p.con = nothing
@@ -77,8 +77,24 @@ function finishquery!(p::QueryProducer)
 end
 CausalFrames.abandon!(p::QueryProducer) = finishquery!(p)
 
-# A statement or result of the run, kept to be closed by `finishquery!`.
-track!(p::QueryProducer, h) = (push!(p.handles, h); h)
+function closeresult!(p::QueryProducer)
+    p.result === nothing || DBInterface.close!(p.result)
+    p.result = nothing
+    return nothing
+end
+
+# Every streaming query of the run goes through these two, so `finishquery!`
+# can close it. Executing closes the previous result, already drained, so a
+# sorted read holds one slice's at a time.
+function prepare!(p::QueryProducer, sql::String)
+    stmt = DBInterface.prepare(p.con, sql, DuckDB.StreamResult)
+    push!(p.stmts, stmt)
+    return stmt
+end
+function execute!(p::QueryProducer, stmt, params::Vector{Any})
+    closeresult!(p)
+    return p.result = DBInterface.execute(stmt, params)
+end
 
 # Open the connection and start the streaming scan. The window is pushed down
 # whenever the time column can be named in SQL; chunks are clipped on arrival
@@ -111,8 +127,11 @@ function startquery!(p::QueryProducer)
             p.gather = p.sort
         end
     end
-    results === nothing && (results =
-        (execstream(p, "SELECT $sel FROM read_parquet(?)", Any[clip.path]),))
+    results === nothing && (
+        results =
+            (execute!(p, prepare!(p, "SELECT $sel FROM read_parquet(?)"),
+                    Any[clip.path]),)
+    )
     p.parts = PullCursor(DataFrame(t) for r in results for t in Tables.partitions(r))
     return nothing
 end
@@ -132,19 +151,12 @@ function windowresults(p::QueryProducer, col::String, sel::String)
     bounds = sorted ? sliceboundaries(p.con, clip, col, p.sortrows) : Any[]
     lows, highs = Any[clip.start; bounds], Any[bounds; clip.stop]
     order = sorted ? " ORDER BY $col, file_row_number" : ""
-    query(closed) = track!(
-        p,
-        DBInterface.prepare(p.con,
-            "SELECT $sel FROM read_parquet(?) $(windowfilter(col, closed))$order",
-            DuckDB.StreamResult),
-    )
+    query(closed) = prepare!(p,
+        "SELECT $sel FROM read_parquet(?) $(windowfilter(col, closed))$order")
     final = query(clip.closed)
     inner = clip.closed && length(lows) > 1 ? query(false) : final
-    slice(i) = track!(
-        p,
-        DBInterface.execute(i == length(lows) ? final : inner,
-            Any[clip.path, lows[i], highs[i]]),
-    )
+    slice(i) = execute!(p, i == length(lows) ? final : inner,
+        Any[clip.path, lows[i], highs[i]])
     return sorted ? (slice(i) for i in eachindex(lows)) : (slice(1),)
 end
 
@@ -224,13 +236,6 @@ selectlist(filenames::Vector{String}, clip::SourceClip) =
 
 quotename(name::String) = "\"" * replace(name, "\"" => "\"\"") * "\""
 
-execstream(p::QueryProducer, sql::String, params::Vector{Any}) =
-    track!(
-        p,
-        DBInterface.execute(
-            track!(p, DBInterface.prepare(p.con, sql, DuckDB.StreamResult)), params),
-    )
-
 # The file's column names, from metadata alone.
 function columnnames(con, path::String)
     res = DBInterface.execute(con, "SELECT * FROM read_parquet(?) LIMIT 0",
@@ -268,9 +273,7 @@ function copyoptions(opts::NamedTuple)
         `compression_codec`)"))
     haskey(opts, :compression_codec) || return ""
     given = opts.compression_codec
-    codec =
-        given isa Union{Symbol,AbstractString} ?
-        Symbol(lowercase(String(given))) : nothing
+    codec = Symbol(lowercase(string(given)))
     codec in CODECS || throw(ArgumentError("writeparquet compression_codec \
         must be one of :zstd, :snappy, :gzip or :uncompressed for the DuckDB \
         backend, got $(repr(given))"))
@@ -307,12 +310,8 @@ function writeloop(chan::Channel{DataFrame}, path::String, rowgroupsize::Int,
 (FORMAT parquet, ROW_GROUP_SIZE $rowgroupsize$compression)",
         )
     finally
-        # The connection is closed even if the drop fails (issue #168).
-        try
-            staged && DBInterface.execute(con, "DROP TABLE IF EXISTS staged")
-        finally
-            DBInterface.close!(con)
-        end
+        # Also drops the staging table, temporary to the connection (issue #168).
+        DBInterface.close!(con)
     end
     return nothing
 end
