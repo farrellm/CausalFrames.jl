@@ -1,4 +1,4 @@
-# Plan: resolving issues #161–#173, #180 and #181
+# Plan: resolving issues #161–#173, #180, #181 and #184
 
 All 13 issues were checked against `master` at 7634e90. Every reported defect is
 real, and the code paths match the issues' line references. Two of the
@@ -10,8 +10,10 @@ targets `master`.
 `master` at b13b1c4. They form a sixth PR. Both are real, and both reach
 further than their issues say (see PR 6).
 
-**Status (2026-12-20):** PR 1 is merged as #177 and PR 2 as #179, which also
-fixed #178. PRs 3–6 remain.
+#184 was found while reviewing PR 3 and forms a seventh PR.
+
+**Status (2026-12-22):** PR 1 is merged as #177 and PR 2 as #179, which also
+fixed #178. PR 3 is open as #183. PRs 4–7 remain.
 
 | PR | Branch | Issues | Size | Touches |
 |----|--------|--------|------|---------|
@@ -21,12 +23,14 @@ fixed #178. PRs 3–6 remain.
 | 4 | `fix/argument-validation` | #166, #170, #171, #172 | M | `rowwise.jl`, `models.jl`, `fill.jl`, `summarize.jl`, `columns.jl`, `join.jl`, `sourceclip.jl`, `csv.jl`, `parquet.jl` |
 | 5 | `chore/design-exports-precompile` | #173 | S | DESIGN.md, `precompile.jl` |
 | 6 | `fix/abstract-column-summarizers` | #180, #181 | L | `summarizers/compensated.jl`, `sums.jl`, `agesum.jl`, `comoment.jl`, `centralmoments.jl`, `regression.jl`, DESIGN.md |
+| 7 | `fix/sink-abandon` | #184 | S | `sinks.jl`, DESIGN.md |
 
 **Order.** PR 1 goes first: it is the most invasive change and fixes a design
 invariant. PR 4 lands after PR 1 because both edit `sourceclip.jl` (#172's
 `rename` check sits near the time checks). PRs 2, 3 and 5 are independent and
 can go in parallel. PR 6 builds on PR 2 (merged) and is independent of PRs 3
-and 4. PR 5 goes last, after PR 6, so its precompile workload covers what the
+and 4. PR 7 builds on PR 3, whose `abandon!` forwarding it uses, and is otherwise
+independent. PR 5 goes last, after PRs 6 and 7, so its precompile workload covers what the
 earlier PRs changed.
 
 **Every PR** must:
@@ -529,6 +533,36 @@ issue's table for the final storage, and add the two cases it didn't measure:
 **Docs:** update the #178 bullet in DESIGN.md's "Summarizers" section and the
 compensated-sum entry in `src/CLAUDE.md`; both describe the refold-while-nonfinite
 behaviour this replaces.
+
+---
+
+## PR 7 — Release an abandoned sink's writer
+
+### #184 A sink upstream of `head` keeps its writer open until GC (bug, low)
+
+**Confirmed** for `writecsv`, `writejls` and the DuckDB `writeparquet`; the
+Parquet2 sink was not measured. After `p |> writecsv(path) |> head(n)` the
+writer task stays blocked on its queue, holding its file (for DuckDB, its
+connection and staging table) until the garbage collector finds it.
+
+**Fix:** `abandon!(g::SinkGuard)` abandons `g.inner`, as now, then calls
+`abortwrite!(g.sink, …)`, as a failed run does. It does not finalize the file,
+which stays incomplete, so "truncate first" remains the advice.
+
+**Watch for:**
+- A run that ends normally abandons its own iterator too, so this must do
+  nothing once the writer has finished.
+- `abortwrite!` joins the writer, which first drains its queued chunks, so
+  `head` waits for those.
+
+**Tests** (`core`): for `writecsv`, `writejls` and both `writeparquet`
+backends, the file is released after `|> head(n)`, on the direct path and under
+`sharing(true)`; a fully drained run still writes a complete file. Use
+`checkclosed` from `test/fixtures.jl`. It can't see the Parquet2 or DuckDB
+writer's state, so check there that the writer task is done.
+
+**Docs:** rewrite the "One known limitation" paragraph in DESIGN.md's `head`
+section, which says the writer blocks forever.
 
 ---
 
