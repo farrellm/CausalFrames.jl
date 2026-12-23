@@ -55,6 +55,25 @@
     @test only(frame.chunks) === chunk
     @test DataFrame(frame) !== chunk
 
+    # runchunks yields the source's own chunks, one at a time: no copy and no
+    # lookahead
+    @test only(runchunks(Context(0, 9), CausalPipeline(ctx -> [chunk]))) === chunk
+    pulled[] = 0
+    it = runchunks(Context(0, 10), lazyfail)
+    @test pulled[] == 0
+    c1, st = iterate(it)
+    @test pulled[] == 1
+    @test c1.time == [1]
+    # curried, over a planned (diamond) pipeline and from another source's run
+    base = readtable(DataFrame(time = 1:6, x = 1.0:6.0))
+    diamond = asofjoin(base, base; rightprefix = "r")
+    nested = CausalPipeline(ctx -> runchunks(ctx, diamond))
+    for q in (diamond, nested)
+        @test isequal(reduce(vcat, diamond |> runchunks(Context(2, 5))),
+            DataFrame(load(Context(2, 5), q)))
+    end
+    @test isempty(collect(runchunks(Context(0, 9), emptyframe())))
+
     # empty streams yield no frames; load gives a zero-row time-only frame
     @test isempty(collect(stream(Context(0, 9), emptyframe())))
     @test isempty(collect(stream(Context(5, 5), clock(1))))

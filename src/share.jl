@@ -200,9 +200,39 @@ dropinput!(::PipelineInputs, ::Int) = nothing
 # Input i's context, from what a node's `contexts` gave.
 inputcontext(cs, i::Int) = cs isa Context ? cs : cs[i]
 
-# The chunks of `p` over `ctx`: plan the evaluation and open its root.
+"""
+    runchunks(ctx::Context, p::CausalPipeline) -> iterator of DataFrames
+    runchunks(ctx::Context) -> (CausalPipeline -> iterator of DataFrames)
+
+Evaluate `p` over `ctx` incrementally, yielding the pipeline's own chunks. For
+code building on CausalFrames: a [`CausalPipeline`](@ref) whose `run` serves
+another pipeline, or a loop draining one with progress. To read data, use
+[`load`](@ref) or [`stream`](@ref).
+
+The chunks are what a `CausalPipeline`'s `run` returns: non-empty DataFrames
+whose `:time` is non-decreasing within and across chunks. Unlike `stream`, it
+neither looks a chunk ahead nor copies, and it skips the checks `load` and
+`stream` make of a source of your own. The iterator is single-pass. A chunk may
+share its columns with the source's table or with another reader, so don't
+mutate it.
+
+```jldoctest
+ticks = readtable(DataFrame(time = [1, 2, 3], x = [1.0, 2.0, 3.0]))
+logged = CausalPipeline() do ctx
+    println("running over ", ctx.start, " to ", ctx.stop)
+    runchunks(ctx, ticks)
+end
+sum(nrow, runchunks(Context(0, 3), logged))
+
+# output
+
+running over 0 to 3
+2
+```
+"""
 runchunks(ctx::Context, @nospecialize(p::CausalPipeline)) =
     istree(p) ? opendirect(p, ctx) : openslot!(planrun(p, ctx))
+runchunks(ctx::Context) = (@nospecialize(p::CausalPipeline),) -> runchunks(ctx, p)
 
 # Without a node reached twice there is nothing to share: each node is asked
 # for one context, by one reader, so it runs directly, saving the plan's

@@ -137,6 +137,7 @@
         ld(p |> Acausal.lead(1))
         ld(p |> Acausal.settime(r -> r.time - 1))
         foreach(DataFrame, stream(ctx, clock(1) |> summarize(Count())))
+        foreach(nrow, runchunks(ctx, clock(1)))
         scan(ctx, p |> writecsv(joinpath(dir, "precompile-out.csv")))
         jls = joinpath(dir, "precompile.jls")
         scan(ctx, p |> writejls(jls))

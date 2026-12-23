@@ -7,8 +7,8 @@ using PrecompileTools: @setup_workload, @compile_workload
 using Serialization: Serialization, deserialize, serialize
 using Tables
 
-export Context, CausalFrame, CausalPipeline, load, stream, scan, context,
-    timetype, sharing,
+export Context, CausalFrame, CausalPipeline, load, stream, scan, runchunks,
+    context, timetype, sharing,
     emptyframe, concatenate, clock, readcsv, writecsv, readparquet,
     writeparquet, readjls, writejls, readtable,
     filterrows, addcolumns,

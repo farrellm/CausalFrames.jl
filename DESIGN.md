@@ -129,6 +129,12 @@ the iterator is consumed, by one of:
   "Causality and streaming").
 - `scan(ctx, p) -> nothing`: drains the iterator, discarding every chunk, to
   run a pipeline for its side effects (such as `writecsv`).
+- `runchunks(ctx, p) -> iterator of DataFrames`: the iterator itself, for code
+  building on the package: a source whose `run` serves another pipeline, or a
+  loop draining one with progress. It is what the other three consume, so it
+  makes none of their checks, copies nothing and doesn't look ahead. Its chunks
+  may share columns with a source's table or another reader, so they must not
+  be mutated. A pipeline's `run` field is private.
 
 Each also has a curried form (`load(ctx)` returns a function of the pipeline),
 so a chain can end in its own evaluation: `p |> transform(args) |> load(ctx)`.
@@ -3373,7 +3379,7 @@ hand-off argument, `abandon!` is the cancellation hook, and pulling order
 | `src/precompile.jl` | PrecompileTools workload covering the main pipeline paths |
 
 Exports: `Context`, `CausalFrame`, `CausalPipeline`, `load`, `stream`,
-`scan`, `context`, `timetype`, `emptyframe`, `concatenate`, `clock`,
+`scan`, `runchunks`, `context`, `timetype`, `emptyframe`, `concatenate`, `clock`,
 `readcsv`, `writecsv`, `readparquet`, `writeparquet`, `readjls`, `writejls`,
 `readtable`, `filterrows`, `addcolumns`, `selectcolumns`, `dropcolumns`,
 `reordercolumns`, `Summarizer`, `MonoidSummarizer`, `GroupSummarizer`,
