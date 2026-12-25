@@ -1676,7 +1676,9 @@ are unchanged, and `JoinConfig` carries the operator's name for error messages.
 
 **`addpredictions`** is `p |> summarizewindows(clock, lookback, FitModel(...);
 key)` feeding `applymodels(...; strict = false)`, and its causality argument is
-the composition's. A model emitted at tick `τ` was fit on rows in
+the composition's. Errors name `addpredictions` rather than the operators it is
+built from, and its internal models column takes a name that is not a key's, so
+a key may be called `:model` (issue #170). A model emitted at tick `τ` was fit on rows in
 `[τ - lookback, τ)`, and a row at `t ≥ τ` uses it, so every training row is
 strictly earlier than every row it predicts. That is why the windows are
 half-open, and why the match need not be strict. Keyed, the vanish row of

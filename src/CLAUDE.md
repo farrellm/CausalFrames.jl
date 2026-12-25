@@ -834,6 +834,11 @@ design rationale and performance constraints behind each module.
     results are scattered into one promoted `Union{Missing,E}` column.
   - `addpredictions` is pure composition: `summarizewindows` into
     `applymodels(strict = false)`, sound because the windows are half-open.
+    It goes through their inner functions (`checkedfitmodel`,
+    `windowtransform`, `predicttransform`), which take the operator's name for
+    errors, and gives the models' column a deterministic name off the key
+    (`:model`, `:model_`, …): the name is a type parameter, so a `gensym`
+    would recompile every call (issue #170).
     Both read the input, a diamond the plan shares (issue #105), so it has no
     sharing code of its own.
   - `FittedModel`'s custom serializer routes fitresults through MLJ's
