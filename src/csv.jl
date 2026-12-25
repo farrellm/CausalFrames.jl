@@ -34,7 +34,7 @@ window. Column types are **not** inferred: every column is a `String` unless
   read as `0.0`.
 - `rename = nothing`: a map (`Dict` from old to new name) or a function
   `name -> name`, applied to the column names after typing and before `time` is
-  resolved.
+  resolved. Anything else is an `ArgumentError`.
 - `delim = nothing`: the field delimiter (`Char` or `String`), passed to CSV.jl;
   `nothing` auto-detects.
 - `sort = false`: stably sort the rows by time, for a file not stored in time
@@ -57,6 +57,7 @@ function readcsv(path::AbstractString; columns = nothing, types = nothing,
     chunkbytes::Integer = 4 * 1024 * 1024, closed::Bool = false,
     skipmissing::Bool = false)
     checksourcetimespec(time, "readcsv")
+    checkrename(rename, "readcsv")
     names = sourcecolumns(columns, "readcsv")
     checkpositive(chunkbytes, "readcsv chunkbytes")
     # Fail eagerly when the time column is provably untyped: no `types`, or a

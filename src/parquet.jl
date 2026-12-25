@@ -70,7 +70,8 @@ window.
   an `ArgumentError`, though DuckDB's pushed-down window skips `NaN` times
   silently, as it skips nulls; a `-0.0` time is read as `0.0`.
 - `rename = nothing`: a map or a `name -> name` function applied to the column
-  names before `time` is resolved, as for `readcsv`.
+  names before `time` is resolved, as for `readcsv`. Anything else is an
+  `ArgumentError`.
 - `sort = false`: stably sort the rows by time, for a file not stored in time
   order. DuckDB sorts in the query and still streams; Parquet2 (and DuckDB with
   a `time` function, a `rename` hiding the time column, or a context time type
@@ -104,6 +105,7 @@ function readparquet(path::AbstractString; columns = nothing, time = nothing,
     closed::Bool = false,
     skipmissing::Bool = false, backend::Symbol = :auto)
     checksourcetimespec(time, "readparquet")
+    checkrename(rename, "readparquet")
     names = sourcecolumns(columns, "readparquet")
     checkpositive(sortrows, "readparquet sortrows")
     resolvebackend(backend, :duckdb, READHINT)   # eager: fail at the call site

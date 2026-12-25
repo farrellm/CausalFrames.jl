@@ -50,6 +50,7 @@
         @test_throws "invalid fillmissing spec of type" fillmissing([:a => 1, 2])
         @test_throws ArgumentError fillmissing(:time => 0)
         @test_throws ArgumentError fillmissing(:a)
+        @test_throws ArgumentError fillmissing(CartesianIndex(1))
         # and when the chunk arrives, for a column the data does not have
         @test_throws ArgumentError load(ctx, p |> fillmissing(:nope => 0))
     end

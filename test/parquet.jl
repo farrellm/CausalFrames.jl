@@ -84,6 +84,9 @@ end
 
     # a spec that is neither a Symbol nor a function is eager
     @test_throws "invalid readparquet time spec of type" readparquet(path; time = "ts")
+    # as is a `rename` that is neither a map nor a function (issue #172)
+    @test_throws "invalid readparquet rename of type" readparquet(path;
+        rename = :a => :b)
 
     both = writeparquetfile(joinpath(dir, "both.parquet"),
         DataFrame(time = [1, 2, 3], ts = [1, 2, 3]))

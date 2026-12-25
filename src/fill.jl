@@ -310,7 +310,7 @@ function tofillvalues(specs::Tuple)
     for s in specs
         if s isa Union{Pair,NamedTuple}
             addfill!(ps, s)
-        elseif applicable(iterate, s)
+        elseif iscollection(s)
             for x in s
                 x isa Union{Pair,NamedTuple} || fillspecerror(s)
                 addfill!(ps, x)

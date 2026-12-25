@@ -69,8 +69,8 @@ function lookupjoin(@nospecialize(table); @nospecialize(key = nothing),
         k in colnames ||
             throw(ArgumentError("lookupjoin key column $(repr(k)) not found in the table"))
     end
-    lp = normprefix(leftprefix)
-    rp = normprefix(rightprefix)
+    lp = normprefix(leftprefix, "lookupjoin", "leftprefix")
+    rp = normprefix(rightprefix, "lookupjoin", "rightprefix")
     valuenames = Tuple(n for n in colnames if !(n in keycols))
     rightnames = Symbol[prefixed(rp, n) for n in valuenames]
     for n in rightnames

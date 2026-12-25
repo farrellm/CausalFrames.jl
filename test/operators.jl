@@ -85,6 +85,9 @@ end
     # favour of the :time column
     @test_throws "invalid readcsv time spec of type" readcsv(path; time = "ts",
         types = Dict(:ts => Int))
+    # as is a `rename` that is neither a map nor a function (issue #172)
+    @test_throws "invalid readcsv rename of type" readcsv(path; time = :ts,
+        types = Dict(:ts => Int), rename = :a => :b)
 
     # naming a column when the file also has :time is ambiguous
     both = joinpath(dir, "both.csv")
@@ -1215,4 +1218,55 @@ end
     streamed = reduce(vcat,
         [DataFrame(f) for f in stream(ctx, concatenate(early, late))])
     @test isequal(streamed, df)
+end
+
+@testset "invalid keys, prefixes and names (issue #172)" begin
+    src = readtable(DataFrame(time = 1:4, a = [1, 1, 2, 2], b = [1, 2, 1, 2],
+        v = 1.0:4.0))
+    dim = DataFrame(a = [1, 1, 2, 2], b = [1, 2, 1, 2], w = 1:4)
+    ctx = Context(0, 10)
+    keyed = [
+        "summarize" => key -> summarize(Sum(:v); key),
+        "summarizecycles" => key -> summarizecycles(Sum(:v); key),
+        "addsummarycolumns" => key -> addsummarycolumns(Sum(:v); key),
+        "addrollingcolumns" =>
+            key -> addrollingcolumns((w = 2,), Sum(:v); key),
+        "intervalize" => key -> intervalize(clock(2), Sum(:v); key),
+        "summarizewindows" => key -> summarizewindows(clock(2), 2, Sum(:v); key),
+        "asofjoin" => key -> asofjoin(src; key, rightprefix = "r"),
+        "futurejoin" =>
+            key ->
+                CausalFrames.Acausal.futurejoin(src; key, rightprefix = "r"),
+        "lookupjoin" => key -> lookupjoin(dim; key),
+        "lastrow" => key -> lastrow(; key),
+        "forwardfill" => key -> forwardfill(:v; key),
+    ]
+    for (op, f) in keyed
+        # Strings name columns as Symbols do, alone or in a collection.
+        @test isequal(DataFrame(load(ctx, src |> f(["a", "b"]))),
+            DataFrame(load(ctx, src |> f([:a, :b]))))
+        for bad in (123, CartesianIndex(1), missing, [:a, 1], Dict(:a => 1))
+            @test_throws "$op key must be a column name or a collection of column names, got" f(
+                bad)
+        end
+    end
+    # applymodels takes its key before any model is needed
+    @test_throws "applymodels key must be a column name" applymodels(src; key = 123)
+
+    for (op, f) in ("asofjoin" => (; kw...) -> asofjoin(src; kw...),
+        "futurejoin" =>
+            (; kw...) -> CausalFrames.Acausal.futurejoin(src; kw...),
+        "lookupjoin" => (; kw...) -> lookupjoin(dim; key = [:a, :b], kw...))
+        @test_throws "$op leftprefix must be a Symbol, a String or `nothing`, got 123" f(
+            leftprefix = 123)
+        @test_throws "$op rightprefix must be a Symbol, a String or `nothing`, got 123" f(
+            rightprefix = 123)
+    end
+
+    # CartesianIndex defines `iterate` only to throw from it.
+    for op in (selectcolumns, dropcolumns, reordercolumns, forwardfill)
+        @test_throws "invalid column selector of type" op(CartesianIndex(1))
+        @test_throws "invalid column selector of type" op([:a, CartesianIndex(1)])
+    end
+    @test_throws ArgumentError sortcycles(CartesianIndex(1))
 end

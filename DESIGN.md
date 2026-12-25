@@ -193,7 +193,8 @@ rows of a column table behind a per-chunk function barrier — never
 compiles to direct field access, like a summarizer's `update!`.
 
 Every transform taking `key` validates it the same way: at construction
-(`keycolumns`), the key columns must be distinct and may not include `:time`,
+(`keycolumns`), the key must be a name (`Symbol` or string) or a collection of
+names, which must be distinct and may not include `:time`,
 since a key of `:time` would overwrite the emitted time; on the first chunk
 (`checkkeycolumns`), each key column must be present in the input. To key on
 the time, copy it into a column of its own with `addcolumns`.
