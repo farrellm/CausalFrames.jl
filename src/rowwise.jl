@@ -48,7 +48,8 @@ A transform appending columns computed from each row.
 - `f`: a function `row -> NamedTuple`, where the `NamedTuple` maps each new
   column name to its value in that row. `row` is as for [`filterrows`](@ref).
   Returning anything but a `NamedTuple`, or a name already in the input
-  (including `time`), is an `ArgumentError`.
+  (including `time`), is an `ArgumentError`, as is returning different names
+  for different rows of a chunk.
 
 ```jldoctest
 p = readtable(DataFrame(time = [1, 2], bid = [10.0, 10.5], ask = [10.2, 10.7]))
@@ -87,12 +88,28 @@ function addedcolumns(f::F, c::DataFrame, nt::NamedTuple) where {F}
         return mapcolumns(f, Tables.rows(nt), R)
     end
     vals = rowvalues(f, nt)
-    first(vals) isa NamedTuple || throw(
-        ArgumentError(
-            "addcolumns function must return a NamedTuple, got $(typeof(first(vals)))"),
-    )
+    checkaddedrows(vals)
     checkaddednames(c, keys(first(vals)))
     return rowsdataframe(vals)
+end
+
+# `DataFrame(vals)` takes its columns from the first row, matching the rest by
+# name: a later row's extra field would be dropped silently (issue #166). When
+# the element type fixes the names, every row has them.
+checkaddedrows(::AbstractVector{<:NamedTuple{N}}) where {N} = nothing
+@noinline function checkaddedrows(vals::AbstractVector)
+    for v in vals
+        v isa NamedTuple || throw(
+            ArgumentError(
+                "addcolumns function must return a NamedTuple, got $(typeof(v))"),
+        )
+        names, expected = keys(v), keys(first(vals))
+        names === expected ||
+            (length(names) == length(expected) && all(in(expected), names)) ||
+            throw(ArgumentError("addcolumns function must return the same \
+                columns on every row, got $expected then $names"))
+    end
+    return nothing
 end
 
 function checkaddednames(c::DataFrame, names)

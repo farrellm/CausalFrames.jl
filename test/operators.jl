@@ -313,6 +313,23 @@ time,bid,ask
     @test eltype(added(mixed[[1, 3], :], r -> (; y = r.m)).y) == Float64
     # and a Union of NamedTuples promotes as a comprehension does
     @test eltype(added(mixed, r -> r.time > 1 ? (; z = 1) : (; z = 1.5)).z) == Float64
+    # Every row of a chunk must return the same names (issue #166), in any
+    # order; the first row's columns are not silently imposed on the rest.
+    @test_throws "same columns on every row, got (:a,) then (:a, :b, :time)" added(
+        mixed, r -> r.time < 3 ? (; a = 1) : (; a = 2, b = 99, time = 999))
+    @test_throws "same columns on every row, got (:a,) then (:b,)" added(
+        mixed, r -> r.time == 1 ? (; a = 1) : (; b = 99))
+    @test_throws "same columns on every row, got (:a, :b) then (:a,)" added(
+        mixed, r -> r.time == 1 ? (; a = 1, b = 2) : (; a = 1))
+    @test_throws "must return a NamedTuple, got Int64" added(
+        mixed, r -> r.time == 1 ? (; a = 1) : 42)
+    df = added(mixed, r -> r.time == 1 ? (; a = 1, b = 2) : (; b = 20, a = 10))
+    @test df.a == [1, 10, 10] && df.b == [2, 20, 20]
+    # also in a later chunk than the first
+    chunked = CausalPipeline(_ -> [mixed[1:1, :], mixed[2:3, :]])
+    @test_throws "same columns on every row, got (:a,) then (:a, :b)" load(
+        Context(0, 100),
+        chunked |> addcolumns(r -> r.time < 3 ? (; a = 1) : (; a = 1, b = 2)))
     # a failing row function fails the load on either path
     @test_throws ErrorException added(
         mixed,

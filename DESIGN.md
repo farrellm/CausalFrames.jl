@@ -2568,7 +2568,10 @@ writes each field straight into its own typed column (`mapcolumns`, the loop
 `rowsdataframe` unzips rows with) instead of
 collecting a vector of rows and splitting it, giving the columns the values
 would. Any other result type (an abstract or `Union` field, a `Union` of
-NamedTuples) takes the value-typed comprehension. The direct path
+NamedTuples) takes the value-typed comprehension. There the names are checked
+on every row, since a DataFrame built from rows takes its columns from the first
+one and would drop a later row's extra field silently (issue #166); a row may
+order them differently, being matched by name. The direct path
 halves the per-chunk memory, and on 1M rows it cut the transform's own time by
 a third (issue #144). It is also why `addcolumns` has no columnar form taking
 whole column vectors: that form would be no faster, and a function over a
