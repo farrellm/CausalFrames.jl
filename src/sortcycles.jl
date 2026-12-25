@@ -61,7 +61,7 @@ sortcycles(p::CausalPipeline, @nospecialize(by); kwargs...) =
 sortspec(f::Function) = f
 sortspec(name::Union{Symbol,AbstractString}) = (Symbol(name),)
 function sortspec(names)
-    applicable(iterate, names) || sortspecerror(names)
+    iscollection(names) || sortspecerror(names)
     cols = Symbol[]
     for n in names
         n isa Union{Symbol,AbstractString} || sortspecerror(n)

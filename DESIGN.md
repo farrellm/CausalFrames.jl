@@ -193,7 +193,8 @@ rows of a column table behind a per-chunk function barrier — never
 compiles to direct field access, like a summarizer's `update!`.
 
 Every transform taking `key` validates it the same way: at construction
-(`keycolumns`), the key columns must be distinct and may not include `:time`,
+(`keycolumns`), the key must be a name (`Symbol` or string) or a collection of
+names, which must be distinct and may not include `:time`,
 since a key of `:time` would overwrite the emitted time; on the first chunk
 (`checkkeycolumns`), each key column must be present in the input. To key on
 the time, copy it into a column of its own with `addcolumns`.
@@ -1676,7 +1677,9 @@ are unchanged, and `JoinConfig` carries the operator's name for error messages.
 
 **`addpredictions`** is `p |> summarizewindows(clock, lookback, FitModel(...);
 key)` feeding `applymodels(...; strict = false)`, and its causality argument is
-the composition's. A model emitted at tick `τ` was fit on rows in
+the composition's. Errors name `addpredictions` rather than the operators it is
+built from, and its internal models column takes a name that is not a key's, so
+a key may be called `:model` (issue #170). A model emitted at tick `τ` was fit on rows in
 `[τ - lookback, τ)`, and a row at `t ≥ τ` uses it, so every training row is
 strictly earlier than every row it predicts. That is why the windows are
 half-open, and why the match need not be strict. Keyed, the vanish row of
@@ -1834,7 +1837,8 @@ ever divided between two evaluations.
 builds, an `asofjoin` that found no right row, and a nullable parquet column —
 and two transforms resolve it.
 
-`fillmissing(specs...)` replaces `missing` with a per-column constant. It is
+`fillmissing(specs...)` replaces `missing` with a per-column constant, given as
+pairs, `NamedTuple`s, collections of either, or any mix. It is
 row-wise and stateless: a chunk is the whole context it needs. It is also the
 one transform whose output element type *narrows*, to
 `promote_type(nonmissingtype(T), typeof(value))` — every `missing` is
@@ -2568,7 +2572,10 @@ writes each field straight into its own typed column (`mapcolumns`, the loop
 `rowsdataframe` unzips rows with) instead of
 collecting a vector of rows and splitting it, giving the columns the values
 would. Any other result type (an abstract or `Union` field, a `Union` of
-NamedTuples) takes the value-typed comprehension. The direct path
+NamedTuples) takes the value-typed comprehension. There the names are checked
+on every row, since a DataFrame built from rows takes its columns from the first
+one and would drop a later row's extra field silently (issue #166); a row may
+order them differently, being matched by name. The direct path
 halves the per-chunk memory, and on 1M rows it cut the transform's own time by
 a third (issue #144). It is also why `addcolumns` has no columnar form taking
 whole column vectors: that form would be no faster, and a function over a

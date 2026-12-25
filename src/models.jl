@@ -93,32 +93,49 @@ function applymodels(models::CausalPipeline; column::Symbol = :model,
         ArgumentError(
             "applymodels column $(repr(column)) may not be :time or a key column"),
     )
-    (name === :time || name in keycols) && throw(
-        ArgumentError(
-            "applymodels output column $(repr(name)) may not be :time or a key column"),
-    )
-    operation in PREDICTOPS || throw(
-        ArgumentError(
-            "applymodels operation must be one of $PREDICTOPS, got $(repr(operation))"),
-    )
-    # Only the model and key columns go into the as-of store. A predicate
-    # selector doesn't fail on an absent column, so a missing model column is
-    # reported by predictchunk! under this operator's name.
-    right = models |> selectcolumns(n -> Symbol(n) === column || Symbol(n) in keycols)
-    cfg = JoinConfig(Backward(), "applymodels", keycols; tolerance, strict)
-    return joinnode(right, cfg,
-        (js, cfg, c) -> predictchunk!(js, cfg, column, name, operation, c))
+    checkprediction(name, operation, keycols, "applymodels")
+    return predicttransform(models, keycols, column, tolerance, strict, name,
+        operation, "applymodels")
 end
 applymodels(p::CausalPipeline, models::CausalPipeline; kwargs...) =
     applymodels(models; kwargs...)(p)
 
+# The checks on what is predicted, shared with `addpredictions`: `op` names
+# the caller's operator in errors.
+function checkprediction(name::Symbol, operation::Symbol,
+    keycols::Vector{Symbol}, op::String)
+    (name === :time || name in keycols) && throw(
+        ArgumentError(
+            "$op output column $(repr(name)) may not be :time or a key column"),
+    )
+    operation in PREDICTOPS || throw(
+        ArgumentError(
+            "$op operation must be one of $PREDICTOPS, got $(repr(operation))"),
+    )
+    return nothing
+end
+
+# The transform behind `applymodels` and `addpredictions`, over checked
+# arguments.
+function predicttransform(models::CausalPipeline, keycols::Vector{Symbol},
+    column::Symbol, @nospecialize(tolerance), strict::Bool, name::Symbol,
+    operation::Symbol, op::String)
+    # Only the model and key columns go into the as-of store. A predicate
+    # selector doesn't fail on an absent column, so a missing model column is
+    # reported by predictchunk! under this operator's name.
+    right = models |> selectcolumns(n -> Symbol(n) === column || Symbol(n) in keycols)
+    cfg = JoinConfig(Backward(), op, keycols; tolerance, strict)
+    return joinnode(right, cfg,
+        (js, cfg, c) -> predictchunk!(js, cfg, column, name, operation, c))
+end
+
 # joinchunk!'s driver, with the prediction column in place of the right
 # table's columns.
 function predictchunk!(js::JoinState, @nospecialize(cfg::JoinConfig),
-    column::Symbol, name::Symbol, op::Symbol, c::DataFrame)
+    column::Symbol, name::Symbol, operation::Symbol, c::DataFrame)
     if !js.leftchecked
         checkkeycolumns(cfg.keycols, c, cfg.op, "the left input")
-        checknewcolumns(c, (name,), "applymodels")
+        checknewcolumns(c, (name,), cfg.op)
         js.leftchecked = true
     end
     js.rnt === nothing && !js.right.done && pullright!(js, cfg)
@@ -129,12 +146,13 @@ function predictchunk!(js::JoinState, @nospecialize(cfg::JoinConfig),
     if !js.checked
         column in js.rvaluenames || throw(
             ArgumentError(
-                "applymodels: the models pipeline has no column named $(repr(column))"),
+                "$(cfg.op): the models pipeline has no column named $(repr(column))"),
         )
         js.checked = true
     end
     matchchunk!(js, cfg, Tables.columntable(c))
-    c[!, name] = predictcolumn(js.matches, js.found, Val(column), c, op)
+    c[!, name] = predictcolumn(js.matches, js.found, Val(column), c, operation,
+        cfg.op)
     return c
 end
 
@@ -143,7 +161,7 @@ end
 # applied once to its rows (one dynamic call per model per chunk), and the
 # results are scattered into one column of the promoted element type.
 function predictcolumn(matches::Vector{V}, found::Vector{Bool}, ::Val{C},
-    c::DataFrame, op::Symbol) where {V,C}
+    c::DataFrame, operation::Symbol, op::String) where {V,C}
     FM = nonmissingtype(fieldtype(V, C))
     groups = IdDict{FM,Vector{Int}}()
     for i in eachindex(matches)
@@ -152,13 +170,13 @@ function predictcolumn(matches::Vector{V}, found::Vector{Bool}, ::Val{C},
         ismissing(m) && continue
         m isa FittedModel || throw(
             ArgumentError(
-                "applymodels: column $C holds a $(typeof(m)), not a FittedModel"),
+                "$op: column $C holds a $(typeof(m)), not a FittedModel"),
         )
         push!(get!(Vector{Int}, groups, m), i)
     end
     preds = Pair{Vector{Int},AbstractVector}[]
     for (m, idx) in groups
-        push!(preds, idx => predictgroup(m, c, idx, op))
+        push!(preds, idx => predictgroup(m, c, idx, operation, op))
     end
     E = mapreduce(pr -> eltype(last(pr)), promote_type, preds; init = Union{})
     out = Vector{Union{Missing,E}}(missing, length(matches))
@@ -169,18 +187,18 @@ function predictcolumn(matches::Vector{V}, found::Vector{Bool}, ::Val{C},
 end
 
 function predictgroup(fm::FittedModel{P}, c::DataFrame, idx::Vector{Int},
-    op::Symbol) where {P}
+    operation::Symbol, op::String) where {P}
     for p in P
         hasproperty(c, p) || throw(
             ArgumentError(
-                "applymodels: predictor column $(repr(p)) not found in the input"),
+                "$op: predictor column $(repr(p)) not found in the input"),
         )
     end
     X = NamedTuple{P}(map(p -> view(c[!, p], idx), P))
-    pr = predictmodel(fm.model, fm.fitresult, op, X)
-    pr isa AbstractVector || throw(ArgumentError("applymodels: $op returned a \
+    pr = predictmodel(fm.model, fm.fitresult, operation, X)
+    pr isa AbstractVector || throw(ArgumentError("$op: $operation returned a \
         $(typeof(pr)), not a vector; multi-target models are not supported"))
-    length(pr) == length(idx) || throw(ArgumentError("applymodels: $op \
+    length(pr) == length(idx) || throw(ArgumentError("$op: $operation \
         returned $(length(pr)) predictions for $(length(idx)) rows"))
     return pr
 end
@@ -229,11 +247,21 @@ its rows depend on where the run starts (see [`sharing`](@ref)).
 function addpredictions(clk::CausalPipeline, lookback, model, predictors,
     response::Symbol; key = nothing, name::Symbol = :prediction,
     operation::Symbol = :predict, verbosity::Integer = 0)
-    fitter = FitModel(model, predictors, response; name = :model, verbosity)
-    fits = summarizewindows(clk, lookback, fitter; key)
+    op = "addpredictions"
+    keycols = keycolumns(key, op)
+    checkprediction(name, operation, keycols, op)
+    # The models' column never reaches the output, so it only has to miss the
+    # key columns. Deterministic, not a `gensym`: it is a type parameter of the
+    # summarizer, so a fresh name would recompile the fit on every call.
+    column = :model
+    while column in keycols
+        column = Symbol(column, :_)
+    end
+    fitter = checkedfitmodel(model, predictors, response, column, verbosity, op)
+    fits = windowtransform(clk, lookback, fitter, keycols, nothing, op)
     return function (@nospecialize(p::CausalPipeline),)
-        return p |> applymodels(p |> fits; column = :model, key, strict = false,
-            name, operation)
+        return p |> predicttransform(p |> fits, keycols, column, nothing, false,
+            name, operation, op)
     end
 end
 addpredictions(p::CausalPipeline, clk::CausalPipeline, lookback, model,

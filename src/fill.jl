@@ -265,9 +265,10 @@ column. A filled column's element type becomes
 [`forwardfill`](@ref).
 
 # Arguments
-- `specs`: at least one fill, as `name => value` pairs, a `NamedTuple`, or a
-  collection of pairs. Names must be unique, may not be `time`, and must exist
-  in the data (checked when a chunk arrives).
+- `specs`: at least one fill, each a `name => value` pair, a `NamedTuple` of
+  values by name, or a collection of those; the forms may be mixed. Names must
+  be unique, may not be `time`, and must exist in the data (checked when a chunk
+  arrives).
 
 ```jldoctest
 df = DataFrame(time = [1, 2], qty = [missing, 3.0], sym = ["a", missing])
@@ -300,24 +301,31 @@ fillmissing(p::CausalPipeline, specs...) = fillmissing(specs...)(p)
 
 # Parallel tuples of names and (possibly heterogeneous) values, so the fill
 # values keep their concrete types, as in `towindows` (src/rolling.jl). The
-# first two methods infer; the fallback flattens any collection of pairs.
+# first two methods infer; the fallback flattens any mix of the forms.
 tofillvalues(specs::Tuple{NamedTuple}) = (keys(specs[1]), values(specs[1]))
 tofillvalues(specs::Tuple{Vararg{Pair}}) =
     (map(p -> Symbol(first(p)), specs), map(last, specs))
 function tofillvalues(specs::Tuple)
     ps = Pair[]
     for s in specs
-        if s isa Pair
-            push!(ps, s)
-        elseif applicable(iterate, s)
-            all(p -> p isa Pair, s) || fillspecerror(s)
-            append!(ps, s)
+        if s isa Union{Pair,NamedTuple}
+            addfill!(ps, s)
+        elseif iscollection(s)
+            for x in s
+                x isa Union{Pair,NamedTuple} || fillspecerror(s)
+                addfill!(ps, x)
+            end
         else
             fillspecerror(s)
         end
     end
     return (Tuple(Symbol(first(p)) for p in ps), Tuple(last(p) for p in ps))
 end
+
+# A NamedTuple iterates its values, not its pairs, so it is never treated as a
+# collection of specs: values that are Pairs would be read as fills (issue #171).
+addfill!(ps::Vector{Pair}, p::Pair) = push!(ps, p)
+addfill!(ps::Vector{Pair}, nt::NamedTuple) = append!(ps, pairs(nt))
 
 fillspecerror(x) = throw(
     ArgumentError(

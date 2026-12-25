@@ -29,7 +29,8 @@ A transform appending columns computed from each row.
 - `f`: a function `row -> NamedTuple`, where the `NamedTuple` maps each new
   column name to its value in that row. `row` is as for `filterrows`.
   Returning anything but a `NamedTuple`, or a name already in the input
-  (including `time`), is an `ArgumentError`.
+  (including `time`), is an `ArgumentError`, as is returning different names
+  for different rows of a chunk.
 
 ```julia
 p = readtable(DataFrame(time = [1, 2], bid = [10.0, 10.5], ask = [10.2, 10.7]))

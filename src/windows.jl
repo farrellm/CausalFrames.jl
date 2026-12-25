@@ -50,17 +50,29 @@ Each summarizer's window slides in O(1) per row when it is a
 function summarizewindows(clk::CausalPipeline, @nospecialize(lookback),
     @nospecialize(summarizers); @nospecialize(key = nothing),
     @nospecialize(keyset = nothing))
+    return windowtransform(clk, lookback, summarizers, key, keyset,
+        "summarizewindows")
+end
+summarizewindows(p::CausalPipeline, clk::CausalPipeline, @nospecialize(lookback),
+    @nospecialize(summarizers); kwargs...) =
+    summarizewindows(clk, lookback, summarizers; kwargs...)(p)
+
+# The transform behind `summarizewindows` and `addpredictions`: `op` names the
+# caller's operator in errors.
+function windowtransform(clk::CausalPipeline, @nospecialize(lookback),
+    @nospecialize(summarizers), @nospecialize(key), @nospecialize(keyset),
+    op::String)
     lookback isa Bars && throw(
         ArgumentError(
-            "summarizewindows lookback must be a time span, got $lookback; " *
+            "$op lookback must be a time span, got $lookback; " *
             "`Bars` look-backs are for `addrollingcolumns`",
         ),
     )
     (; keycols, protos, terms, ks, keynames, outs) =
-        summaryspec(summarizers, key, "summarizewindows"; keyset, grid = true)
+        summaryspec(summarizers, key, op; keyset, grid = true)
     cfg = WindowConfig(keycols, keynames, lookback, protos, outs, ks, terms,
-        storedcolumns(protos, keycols))
-    contexts = ctx -> (widenstart(ctx, cfg.lookback, "summarizewindows lookback"), ctx)
+        storedcolumns(protos, keycols), op)
+    contexts = ctx -> (widenstart(ctx, cfg.lookback, "$(cfg.op) lookback"), ctx)
     # Each tick's window lies within the widened run, but a keyed tick's
     # vanish rows are decided against the tick before it, which a run from a
     # later start never saw.
@@ -76,9 +88,6 @@ function summarizewindows(clk::CausalPipeline, @nospecialize(lookback),
         end
     end
 end
-summarizewindows(p::CausalPipeline, clk::CausalPipeline, @nospecialize(lookback),
-    @nospecialize(summarizers); kwargs...) =
-    summarizewindows(clk, lookback, summarizers; kwargs...)(p)
 
 struct WindowConfig
     keycols::Vector{Symbol}
@@ -89,12 +98,14 @@ struct WindowConfig
     ks::Union{Nothing,KeySet}
     terms::NamedTuple  # the row terms, from `prototypes`
     stored::Union{Nothing,Tuple{Vararg{Symbol}}}  # from `storedcolumns`
+    op::String         # the operator, for error messages
     WindowConfig(keycols::Vector{Symbol}, @nospecialize(keynames::Val),
         @nospecialize(lookback), @nospecialize(protos::Tuple),
         @nospecialize(outs::Val), ks::Union{Nothing,KeySet},
         @nospecialize(terms::NamedTuple),
-        @nospecialize(stored::Union{Nothing,Tuple{Vararg{Symbol}}})) =
-        new(keycols, keynames, lookback, protos, outs, ks, terms, stored)
+        @nospecialize(stored::Union{Nothing,Tuple{Vararg{Symbol}}}),
+        op::String) =
+        new(keycols, keynames, lookback, protos, outs, ks, terms, stored, op)
 end
 
 # Per-run state. The untyped fields are per-chunk setup; per-row work sits
@@ -203,12 +214,12 @@ windowtypes(st::WindowState{T}, cfg::WindowConfig) where {T} =
 function windowchunk!(st::WindowState{T}, cfg::WindowConfig,
     c::DataFrame) where {T}
     if !st.checked
-        checkkeycolumns(cfg.keycols, c, "summarizewindows")
+        checkkeycolumns(cfg.keycols, c, cfg.op)
         st.checked = true
     end
     # Every tick is closed, so no later row falls in any window.
     exhausted(st.cur) && isempty(st.ticks) && return nothing
-    nt = projectinput(terminput(c, cfg.terms, "summarizewindows"), cfg.stored)
+    nt = projectinput(terminput(c, cfg.terms, cfg.op), cfg.stored)
     types = promotetypes(st.types, chunktypes(nt))
     moved = types != st.types
     st.types = types

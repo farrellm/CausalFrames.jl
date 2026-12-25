@@ -374,6 +374,49 @@ end
     end
 end
 
+@testset "addpredictions arguments (issue #170)" begin
+    # A key may take the internal models column's name, and its fallback's.
+    q = DataFrame(time = 1:6, g = repeat(["a", "b"], 3), h = 1,
+        x = [1.0, 2.0, 3.0, 5.0, 4.0, 1.0], y = [2.0, 1.0, 6.0, 3.0, 8.0, 9.0])
+    ctx = Context(0, 10)
+    predict(df, key) = DataFrame(
+        load(ctx, readtable(df) |>
+                  addpredictions(clock(2), 4, ToyOLS(), :x, :y; key)),
+    ).prediction
+    want = predict(q, [:g, :h])
+    @test any(!ismissing, want)
+    @test isequal(predict(rename(q, :g => :model), [:model, :h]), want)
+    @test isequal(predict(rename(q, :g => :model, :h => :model_),
+        [:model, :model_]), want)
+    @test isequal(predict(rename(q, :g => :model), :model), predict(q, :g))
+
+    # Every error names addpredictions, not what it is composed of. The
+    # argument checks come at construction, before any pipeline is supplied.
+    add(; clk = clock(2), lookback = 4, model = ToyOLS(), predictors = [:x],
+        kw...) = addpredictions(clk, lookback, model, predictors, :y; kw...)
+    @test_throws "addpredictions key may not be :time" add(key = :time)
+    @test_throws "addpredictions key columns must be unique" add(key = [:g, :g])
+    @test_throws "addpredictions operation must be one of" add(operation = :transform)
+    @test_throws "addpredictions output column :g may not be" add(key = :g, name = :g)
+    @test_throws "addpredictions output column :time may not be" add(name = :time)
+    @test_throws "addpredictions model must be an MLJ model" add(model = 42)
+    @test_throws "addpredictions requires at least one predictor" add(
+        predictors = Symbol[])
+    @test_throws "addpredictions predictors must be unique" add(
+        predictors = [:x, :x])
+    @test_throws "addpredictions predictors must be column names" add(
+        predictors = :z => (r -> r.x))
+    @test_throws "addpredictions response :y is also a predictor" add(
+        predictors = :y)
+    @test_throws "addpredictions lookback must be a time span" add(
+        lookback = Bars(2))
+    # and those only a run can make
+    run(t) = load(ctx, readtable(q) |> t)
+    @test_throws "addpredictions lookback must be non-negative" run(add(lookback = -1))
+    @test_throws "addpredictions key column :nope not found" run(add(key = :nope))
+    @test_throws "addpredictions output column :x collides" run(add(name = :x))
+end
+
 @testset "modelreports" begin
     n = 50
     ks = map(v -> ("a", "b")[v+1], lcgsequence(51, n, 2))

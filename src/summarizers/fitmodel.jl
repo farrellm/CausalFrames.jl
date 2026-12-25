@@ -51,28 +51,33 @@ struct FitModel{N,P,Y,M} <: Summarizer
     verbosity::Int
 end
 
-function FitModel(model, predictors, response::Symbol; name::Symbol = :model,
-    verbosity::Integer = 0)
+FitModel(model, predictors, response::Symbol; name::Symbol = :model,
+    verbosity::Integer = 0) =
+    checkedfitmodel(model, predictors, response, name, verbosity, "FitModel")
+
+# FitModel's checked construction, for `addpredictions` too: `op` names the
+# caller's operator in errors.
+function checkedfitmodel(model, predictors, response::Symbol, name::Symbol,
+    verbosity::Integer, op::String)
     ismodel(model) || throw(
         ArgumentError(
             mljloaded() ?
-            "FitModel model must be an MLJ model, got a $(typeof(model))" : MLJHINT,
+            "$op model must be an MLJ model, got a $(typeof(model))" : MLJHINT,
         ),
     )
+    # A lone name; a string is one name, not a collection of characters.
+    predictors isa Union{Symbol,AbstractString} && (predictors = (predictors,))
     # `applymodels` predicts from another stream, where a row term's virtual
     # column does not exist.
     (predictors isa Pair || any(p -> p isa Pair, predictors)) && throw(
         ArgumentError(
-            "FitModel predictors must be column names, got a row term"),
+            "$op predictors must be column names, got a row term"),
     )
-    ps = checkpredictors(Tuple(Symbol(p) for p in predictors), "FitModel")
+    ps = checkpredictors(Tuple(Symbol(p) for p in predictors), op)
     response in ps && throw(ArgumentError(
-        "FitModel response $(repr(response)) is also a predictor"))
+        "$op response $(repr(response)) is also a predictor"))
     return FitModel{name,ps,response,typeof(model)}(model, Int(verbosity))
 end
-# A lone name; a string is one name, not a collection of characters.
-FitModel(model, predictor::Union{Symbol,AbstractString}, response::Symbol;
-    kwargs...) = FitModel(model, (Symbol(predictor),), response; kwargs...)
 
 # The folded rows: a concretely typed vector per predictor and one for the
 # response. `fresh!` empties them keeping capacity, which is safe only because

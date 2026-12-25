@@ -15,22 +15,30 @@ function tosummarizers(@nospecialize(ss))
     return out
 end
 
-tokeycolumns(::Nothing) = Symbol[]
-tokeycolumns(k::Symbol) = Symbol[k]
+# `op` names the transform in errors.
+tokeycolumns(::Nothing, ::String) = Symbol[]
 # A string is one name, not a collection of characters.
-tokeycolumns(k::AbstractString) = Symbol[Symbol(k)]
-function tokeycolumns(@nospecialize(ks))
+tokeycolumns(k::Union{Symbol,AbstractString}, ::String) = Symbol[Symbol(k)]
+function tokeycolumns(@nospecialize(ks), op::String)
+    iscollection(ks) || keyerror(op, repr(ks))
     out = Symbol[]
     for k in ks
-        push!(out, k)  # converts, as `collect(Symbol, ks)` did: no coercion
+        k isa Union{Symbol,AbstractString} ||
+            keyerror(op, "a collection containing $(repr(k))")
+        push!(out, Symbol(k))
     end
     return out
 end
 
+keyerror(op::String, got::String) = throw(
+    ArgumentError(
+        "$op key must be a column name or a collection of column names, got $got"),
+)
+
 # A keyed transform's `key`, normalized and checked eagerly: the time column
 # orders the stream, so it is never a key.
 function keycolumns(@nospecialize(key), op::String)
-    keycols = tokeycolumns(key)
+    keycols = tokeycolumns(key, op)
     allunique(keycols) || throw(ArgumentError("$op key columns must be unique"))
     :time in keycols && throw(ArgumentError("$op key may not be :time"))
     return keycols
