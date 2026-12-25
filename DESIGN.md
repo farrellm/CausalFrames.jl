@@ -1836,7 +1836,8 @@ ever divided between two evaluations.
 builds, an `asofjoin` that found no right row, and a nullable parquet column —
 and two transforms resolve it.
 
-`fillmissing(specs...)` replaces `missing` with a per-column constant. It is
+`fillmissing(specs...)` replaces `missing` with a per-column constant, given as
+pairs, `NamedTuple`s, collections of either, or any mix. It is
 row-wise and stateless: a chunk is the whole context it needs. It is also the
 one transform whose output element type *narrows*, to
 `promote_type(nonmissingtype(T), typeof(value))` — every `missing` is

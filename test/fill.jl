@@ -16,6 +16,17 @@
         coll = DataFrame(load(ctx, p |> fillmissing([:q => 0.0, :s => ""])))
         @test nt == df && coll == df
 
+        # and mix, also inside a collection (issue #171)
+        for specs in (((q = 0.0,), :s => ""), ((q = 0.0,), (s = "",)),
+            (:q => 0.0, [(s = "",)]), ([(q = 0.0,), :s => ""],))
+            @test DataFrame(load(ctx, p |> fillmissing(specs...))) == df
+        end
+        # A NamedTuple's Pair values are fills, not specs of their own.
+        b = onechunk(time = [1], a = [missing], b = [missing], x = [missing])
+        pairfill = DataFrame(load(ctx, b |> fillmissing((a = :x => 1,), :b => 2)))
+        @test pairfill.a == [:x => 1] && pairfill.b == [2]
+        @test all(ismissing, pairfill.x)
+
         # the fill value promotes with the column's non-missing type
         w = DataFrame(
             load(ctx, onechunk(time = [1, 2], v = [1, missing]) |>
@@ -35,6 +46,8 @@
         # eager, at construction
         @test_throws ArgumentError fillmissing()
         @test_throws ArgumentError fillmissing(:a => 1, :a => 2)
+        @test_throws "must be unique" fillmissing((a = 1,), :a => 2)
+        @test_throws "invalid fillmissing spec of type" fillmissing([:a => 1, 2])
         @test_throws ArgumentError fillmissing(:time => 0)
         @test_throws ArgumentError fillmissing(:a)
         # and when the chunk arrives, for a column the data does not have
