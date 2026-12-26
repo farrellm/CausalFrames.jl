@@ -143,7 +143,13 @@ design rationale and performance constraints behind each module.
     schema-keyed resolution memo (`SchemaMemo`). Only `reordercolumns` reads
     the selectors as an *order*, which is why `foreachselector` exists beside
     `foreachliteral`: matching can stop at the first hit and ignore pattern
-    leaves, ordering can do neither
+    leaves, ordering can do neither. An argument that may be a collection (a
+    selector, a `key`, a `fillmissing` or `sortcycles` spec) is walked only if
+    `iscollection` says so, since `applicable(iterate, x)` alone also accepts a
+    `CartesianIndex`, whose `iterate` throws (issue #172). `columnnames` is the
+    walk for arguments taking only literal names (`key`, `sortcycles`,
+    `FitModel` predictors). Names are type-checked, never coerced with a bare
+    `Symbol(x)`, which makes a name of anything (`Symbol(nothing)`)
   - `lag` shifts times via the shared `shiftchunk!` and widens the context in
     `lagcontext`, mirroring `Acausal.lead`. `settime` is the per-row form of
     that shift, sharing `settimechunk!` with `Acausal.settime`; it cannot widen
@@ -835,7 +841,11 @@ design rationale and performance constraints behind each module.
   - `addpredictions` is pure composition: `summarizewindows` into
     `applymodels(strict = false)`, sound because the windows are half-open.
     Both read the input, a diamond the plan shares (issue #105), so it has no
-    sharing code of its own.
+    sharing code of its own. It goes through their inner functions
+    (`checkedfitmodel`, `windowtransform`, `predicttransform`), which take the
+    operator's name for errors, and gives the models' column a reserved name
+    (`MODELCOLUMN`): the name is a type parameter, so a `gensym` would
+    recompile every call (issue #170).
   - `FittedModel`'s custom serializer routes fitresults through MLJ's
     save/restore.
 - `src/acausal.jl` — the `Acausal` submodule (`futurejoin`, `lead`,

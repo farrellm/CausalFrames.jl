@@ -72,7 +72,10 @@ end
 
 function LinearRegression(predictors, response::ColumnSpec;
     intercept::Bool = true, name::Union{Nothing,Symbol} = nothing)
-    specs = Tuple(p isa Pair ? p : Symbol(p) for p in predictors)
+    # A lone pair that is no row term would iterate its two halves.
+    iscollection(predictors) && !(predictors isa Pair) ||
+        regpredictorerror(predictors)
+    specs = Tuple(regpredictor(p, predictors) for p in predictors)
     ps = checkpredictors(map(colname, specs), "LinearRegression")
     # Catches, e.g., a predictor named `intercept`, which would otherwise fail
     # later in the NamedTuple constructor with no mention of this summarizer.
@@ -87,6 +90,15 @@ end
 LinearRegression(predictor::Union{ColumnSpec,AbstractString},
     response::ColumnSpec; kwargs...) =
     LinearRegression((predictor,), response; kwargs...)
+
+regpredictor(p::ColumnSpec, _) = p
+regpredictor(p::AbstractString, _) = Symbol(p)
+regpredictor(_, predictors) = regpredictorerror(predictors)
+
+regpredictorerror(predictors) = throw(
+    ArgumentError("LinearRegression predictors must be column names or \
+        `name => function` row terms, got $(repr(predictors))"),
+)
 
 # A model's predictor names, of which there must be at least one, all distinct
 # (LinearRegression, FitModel). `op` names the summarizer.

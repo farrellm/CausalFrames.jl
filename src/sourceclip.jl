@@ -41,6 +41,15 @@ function sourcecolumns(columns, op::String)
     return filter!(!=(:time), names)
 end
 
+# A source's `rename` keyword, checked eagerly: `renamedto` would call anything
+# that isn't a map.
+checkrename(::Union{Nothing,AbstractDict,Function}, ::String) = nothing
+checkrename(rename, op::String) = throw(
+    ArgumentError(
+        "invalid $op rename of type $(typeof(rename)): expected a map (Dict), \
+        a function or `nothing`"),
+)
+
 # Whether a source with `columns` keeps the column `name` (after `rename`): a
 # listed one, the time column (`time` when a Symbol, else `:time`) or, beside
 # a Symbol `time`, a `:time` column, kept so that it still clashes with it.

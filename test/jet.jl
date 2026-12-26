@@ -424,7 +424,8 @@ end
             CausalFrames.tosummarizers(ss), kc)
         outs = Val(requested)
         kn = Val(Tuple(kc))
-        cfg = CausalFrames.WindowConfig(kc, kn, 5, protos, outs, ks, (;), nothing)
+        cfg = CausalFrames.WindowConfig(kc, kn, 5, protos, outs, ks, (;), nothing,
+            "summarizewindows")
         st = CausalFrames.WindowState{Int}(
             CausalFrames.IntervalCursor{Int}(
                 CausalFrames.runchunks(Context(0, 10), clock(5)),

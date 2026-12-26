@@ -162,16 +162,36 @@ function orderedcolumns(selectors::Tuple, cols::Vector{String})
            order
 end
 
-# Numbers and Chars iterate as themselves, so the collection fallbacks below
-# would recurse forever on them.
-const ScalarSelector = Union{Number,Char}
+# Whether an argument that may be a collection of names or specs can be walked
+# as one. Numbers and Chars iterate as themselves, so a recursive walk would
+# never end, and a CartesianIndex has an `iterate` only to throw from it.
+iscollection(x) =
+    applicable(iterate, x) && !(x isa Union{Number,Char,CartesianIndex})
+
+# The names in a lone name or a collection of them, for arguments taking only
+# literal names. `fail(x)` throws the caller's error for the offending part. A
+# string is one name, not a collection of characters.
+columnnames(name::Union{Symbol,AbstractString}, @nospecialize(fail)) =
+    Symbol[Symbol(name)]
+function columnnames(@nospecialize(names), @nospecialize(fail))
+    iscollection(names) || fail(names)
+    out = Symbol[]
+    for n in names
+        n isa Union{Symbol,AbstractString} || fail(n)
+        push!(out, Symbol(n))
+    end
+    return out
+end
+
+# Whether `x` is a `name => value` pair, whose name must not be coerced from
+# anything else: `Symbol(1)` and `Symbol(nothing)` are names too.
+isnamepair(x) = x isa Pair && first(x) isa Union{Symbol,AbstractString}
 
 selectorerror(x) = throw(
     ArgumentError("invalid column selector of type $(typeof(x)): expected a \
         name, a Regex, a predicate, or a collection of those"))
 
-checkselector(selectors) =
-    applicable(iterate, selectors) || selectorerror(selectors)
+checkselector(selectors) = iscollection(selectors) || selectorerror(selectors)
 
 # Whether a selector spec matches a column name. Leaves dispatch first, so a
 # predicate is never taken for a collection; anything else must be iterable
@@ -180,7 +200,6 @@ matchescolumn(s::Union{Symbol,AbstractString}, name::AbstractString) =
     String(s) == name
 matchescolumn(r::Regex, name::AbstractString) = occursin(r, name)
 matchescolumn(f::Function, name::AbstractString) = f(name)::Bool
-matchescolumn(x::ScalarSelector, ::AbstractString) = selectorerror(x)
 function matchescolumn(selectors, name::AbstractString)
     checkselector(selectors)
     return any(s -> matchescolumn(s, name), selectors)
@@ -189,7 +208,6 @@ end
 # Walk every leaf of a selector spec in order.
 foreachselector(f, s::Union{Symbol,AbstractString,Regex,Function}) =
     (f(s); nothing)
-foreachselector(::Any, x::ScalarSelector) = selectorerror(x)
 function foreachselector(f, selectors)
     checkselector(selectors)
     for s in selectors

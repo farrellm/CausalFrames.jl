@@ -63,8 +63,12 @@ function jointransform(right::CausalPipeline, @nospecialize(direction), op::Stri
     return joinnode(right, cfg, joinchunk!)
 end
 
-normprefix(::Nothing) = nothing
-normprefix(p::Union{Symbol,AbstractString}) = String(p)
+# A join's prefix `kw`, validated for the operator `op`.
+normprefix(::Nothing, ::String, ::String) = nothing
+normprefix(p::Union{Symbol,AbstractString}, ::String, ::String) = String(p)
+normprefix(p, op::String, kw::String) = throw(
+    ArgumentError("$op $kw must be a Symbol, a String or `nothing`, got $(repr(p))"),
+)
 
 prefixed(::Nothing, n::Symbol) = n
 prefixed(p::String, n::Symbol) = Symbol(p, '_', n)
@@ -93,8 +97,9 @@ JoinConfig(direction, op::String, keycols::Vector{Symbol}; tolerance = nothing,
     strict::Bool = false, leftprefix = nothing, rightprefix = nothing,
     righttime::Union{Nothing,Symbol} = nothing) =
     JoinConfig(keycols, Val(Tuple(keycols)), tolerance,
-        joincmp(direction, strict), direction, normprefix(leftprefix),
-        normprefix(rightprefix), righttime, op)
+        joincmp(direction, strict), direction,
+        normprefix(leftprefix, op, "leftprefix"),
+        normprefix(rightprefix, op, "rightprefix"), righttime, op)
 
 # The join engine's node over `(left, right)`, its chunks
 # `step(js, js.cfg, chunk)` per left chunk; `applymodels` shares it.

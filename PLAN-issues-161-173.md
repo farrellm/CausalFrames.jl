@@ -12,8 +12,9 @@ further than their issues say (see PR 6).
 
 #184 was found while reviewing PR 3 and forms a seventh PR.
 
-**Status (2026-12-22):** PR 1 is merged as #177 and PR 2 as #179, which also
-fixed #178. PR 3 is open as #183. PRs 4–7 remain.
+**Status (2026-12-25):** PR 1 is merged as #177 and PR 2 as #179, which also
+fixed #178. PR 3 is merged as #183. PR 4 is on `fix/argument-validation`.
+PRs 5–7 remain.
 
 | PR | Branch | Issues | Size | Touches |
 |----|--------|--------|------|---------|
@@ -299,7 +300,8 @@ light.
 **Fix:** in `addedcolumns`' fallback, loop over `vals` after row 1:
 - each value must be a `NamedTuple` (the existing message, with that row's
   type);
-- each `keys(v) === keys(first(vals))`, else
+- each row has the first row's names (in any order: `DataFrame(vals)` matches
+  them by name, so a reordered row already works and must keep working), else
   `ArgumentError("addcolumns function must return the same columns on every row, got (:a,) then (:a, :b, :time)")`.
 
 This is O(n) over boxed values on a path that is already slow, so the cost is

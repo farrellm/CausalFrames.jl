@@ -5,7 +5,7 @@
 # key, in declared order, its summary or the empty values.
 function windowsoracle(df::DataFrame, ticks, L, ss; key = nothing,
     keyset = nothing)
-    keycols = CausalFrames.tokeycolumns(key)
+    keycols = CausalFrames.tokeycolumns(key, "summarizewindows")
     protos, requested = CausalFrames.prototypes(
         CausalFrames.tosummarizers(ss), keycols)
     empty = CausalFrames.emptyvalues(protos, Val(requested))

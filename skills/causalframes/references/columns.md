@@ -143,9 +143,10 @@ column. A filled column's element type becomes
 `forwardfill`.
 
 #### Arguments
-- `specs`: at least one fill, as `name => value` pairs, a `NamedTuple`, or a
-  collection of pairs. Names must be unique, may not be `time`, and must exist
-  in the data (checked when a chunk arrives).
+- `specs`: at least one fill, each a `name => value` pair, a `NamedTuple` of
+  values by name, or a collection of those; the forms may be mixed. Names must
+  be unique, may not be `time`, and must exist in the data (checked when a chunk
+  arrives).
 
 ```julia
 df = DataFrame(time = [1, 2], qty = [missing, 3.0], sym = ["a", missing])

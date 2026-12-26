@@ -6,31 +6,35 @@
 
 # --- shared plumbing -------------------------------------------------------
 
-tosummarizers(@nospecialize(s::Summarizer)) = Summarizer[s]
-function tosummarizers(@nospecialize(ss))
+tosummarizers(@nospecialize(s::Summarizer), ::String = "summarize") = Summarizer[s]
+function tosummarizers(@nospecialize(ss), op::String = "summarize")
+    iscollection(ss) || summarizererror(ss, op)
     out = Summarizer[]
     for s in ss
+        s isa Summarizer || summarizererror(s, op)
         push!(out, s)
     end
     return out
 end
 
-tokeycolumns(::Nothing) = Symbol[]
-tokeycolumns(k::Symbol) = Symbol[k]
-# A string is one name, not a collection of characters.
-tokeycolumns(k::AbstractString) = Symbol[Symbol(k)]
-function tokeycolumns(@nospecialize(ks))
-    out = Symbol[]
-    for k in ks
-        push!(out, k)  # converts, as `collect(Symbol, ks)` did: no coercion
-    end
-    return out
-end
+summarizererror(@nospecialize(x), op::String) = throw(
+    ArgumentError("invalid $op summarizer of type $(typeof(x)): expected a \
+        Summarizer, such as `Sum(:x)`, or a collection of those"),
+)
+
+# `op` names the transform in errors, which show the whole key.
+tokeycolumns(::Nothing, ::String) = Symbol[]
+tokeycolumns(@nospecialize(key), op::String) = columnnames(key,
+    _ -> throw(
+        ArgumentError(
+            "$op key must be a column name or a collection of column names, \
+            got $(repr(key))"),
+    ))
 
 # A keyed transform's `key`, normalized and checked eagerly: the time column
 # orders the stream, so it is never a key.
 function keycolumns(@nospecialize(key), op::String)
-    keycols = tokeycolumns(key)
+    keycols = tokeycolumns(key, op)
     allunique(keycols) || throw(ArgumentError("$op key columns must be unique"))
     :time in keycols && throw(ArgumentError("$op key may not be :time"))
     return keycols
@@ -936,7 +940,7 @@ end
 function summaryspec(@nospecialize(summarizers), @nospecialize(key), op::String;
     @nospecialize(keyset = nothing), grid::Bool = false)
     keycols = keycolumns(key, op)
-    protos, requested, terms = prototypes(tosummarizers(summarizers), keycols, op)
+    protos, requested, terms = prototypes(tosummarizers(summarizers, op), keycols, op)
     keyed = !isempty(keycols)
     keynames = Val(Tuple(keycols))
     ks = tokeyset(keyset, keycols, op)   # a keyless `keyset` is an error

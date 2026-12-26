@@ -51,7 +51,7 @@ window. Column types are **not** inferred: every column is a `String` unless
   read as `0.0`.
 - `rename = nothing`: a map (`Dict` from old to new name) or a function
   `name -> name`, applied to the column names after typing and before `time` is
-  resolved.
+  resolved. Anything else is an `ArgumentError`.
 - `delim = nothing`: the field delimiter (`Char` or `String`), passed to CSV.jl;
   `nothing` auto-detects.
 - `sort = false`: stably sort the rows by time, for a file not stored in time
@@ -97,7 +97,8 @@ window.
   an `ArgumentError`, though DuckDB's pushed-down window skips `NaN` times
   silently, as it skips nulls; a `-0.0` time is read as `0.0`.
 - `rename = nothing`: a map or a `name -> name` function applied to the column
-  names before `time` is resolved, as for `readcsv`.
+  names before `time` is resolved, as for `readcsv`. Anything else is an
+  `ArgumentError`.
 - `sort = false`: stably sort the rows by time, for a file not stored in time
   order. DuckDB sorts in the query and still streams; Parquet2 (and DuckDB with
   a `time` function, a `rename` hiding the time column, or a context time type
