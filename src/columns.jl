@@ -183,6 +183,10 @@ function columnnames(@nospecialize(names), @nospecialize(fail))
     return out
 end
 
+# Whether `x` is a `name => value` pair, whose name must not be coerced from
+# anything else: `Symbol(1)` and `Symbol(nothing)` are names too.
+isnamepair(x) = x isa Pair && first(x) isa Union{Symbol,AbstractString}
+
 selectorerror(x) = throw(
     ArgumentError("invalid column selector of type $(typeof(x)): expected a \
         name, a Regex, a predicate, or a collection of those"))

@@ -404,6 +404,13 @@ end
         predictors = [:x, :x])
     @test_throws "addpredictions predictors must be column names" add(
         predictors = :z => (r -> r.x))
+    for bad in (nothing, missing, 1, 'x', r"x", CartesianIndex(1), [:x, 1],
+        [:x, nothing], [[:x]])
+        @test_throws "addpredictions predictors must be column names, got" add(
+            predictors = bad)
+        @test_throws "FitModel predictors must be column names, got" FitModel(
+            ToyOLS(), bad, :y)
+    end
     @test_throws "addpredictions response :y is also a predictor" add(
         predictors = :y)
     @test_throws "addpredictions lookback must be a time span" add(

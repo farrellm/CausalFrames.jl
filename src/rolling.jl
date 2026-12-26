@@ -118,7 +118,8 @@ function addrollingcolumns(@nospecialize(windows), @nospecialize(summarizers);
         throw(ArgumentError("addrollingcolumns window names must be unique"))
     keycols = keycolumns(key, "addrollingcolumns")
     protos, requested, terms =
-        prototypes(tosummarizers(summarizers), Symbol[], "addrollingcolumns")
+        prototypes(tosummarizers(summarizers, "addrollingcolumns"), Symbol[],
+            "addrollingcolumns")
     prefixednames = Symbol[]
     for w in windownames, n in requested
         pn = prefixedname(w, n)
@@ -165,10 +166,10 @@ prefixedname(w, n) = Symbol(w, '_', n)
 # Normalized window spec: names as a Symbol tuple and look-backs as a tuple, so
 # heterogeneous look-back types (say Minute and Hour) stay concrete.
 towindows(@nospecialize(w::NamedTuple)) = (keys(w), values(w))
-towindows(@nospecialize(w::Pair)) = ((Symbol(first(w)),), (last(w),))
 function towindows(@nospecialize(w))
-    ps = collect(w)
-    all(p -> p isa Pair, ps) || throw(
+    # A lone pair is wrapped, as it would iterate its name and look-back.
+    ps = w isa Pair ? (w,) : iscollection(w) ? collect(w) : (w,)
+    all(isnamepair, ps) || throw(
         ArgumentError(
             "addrollingcolumns windows must be a NamedTuple or name => lookback pairs"),
     )

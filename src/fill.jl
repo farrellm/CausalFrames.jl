@@ -303,7 +303,7 @@ fillmissing(p::CausalPipeline, specs...) = fillmissing(specs...)(p)
 # values keep their concrete types, as in `towindows` (src/rolling.jl). The
 # first two methods infer; the fallback flattens any mix of the forms.
 tofillvalues(specs::Tuple{NamedTuple}) = (keys(specs[1]), values(specs[1]))
-tofillvalues(specs::Tuple{Vararg{Pair}}) =
+tofillvalues(specs::Tuple{Vararg{Pair{<:Union{Symbol,AbstractString}}}}) =
     (map(p -> Symbol(first(p)), specs), map(last, specs))
 function tofillvalues(specs::Tuple)
     ps = Pair[]
@@ -313,7 +313,7 @@ function tofillvalues(specs::Tuple)
         items = s isa Union{Pair,NamedTuple} ? (s,) : s
         iscollection(items) || fillspecerror(s)
         for x in items
-            if x isa Pair
+            if isnamepair(x)
                 push!(ps, x)
             elseif x isa NamedTuple
                 append!(ps, pairs(x))

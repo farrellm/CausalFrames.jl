@@ -1270,3 +1270,39 @@ end
     end
     @test_throws ArgumentError sortcycles(CartesianIndex(1))
 end
+
+@testset "invalid summarizers, windows and predictors" begin
+    ci = CartesianIndex(1)
+    summarizing = ("summarize" => summarize, "summarizecycles" => summarizecycles,
+        "addsummarycolumns" => addsummarycolumns,
+        "intervalize" => s -> intervalize(clock(2), s),
+        "summarizewindows" => s -> summarizewindows(clock(2), 2, s),
+        "addrollingcolumns" => s -> addrollingcolumns((w = 2,), s))
+    for (op, f) in summarizing,
+        bad in (:x, "x", nothing, 1, ci, Sum, [:a], [Sum(:v), 1], [[Sum(:v)]])
+
+        @test_throws "invalid $op summarizer of type" f(bad)
+    end
+
+    for bad in (nothing, missing, 1, :w, "w", ci, [1], [1 => 2], [nothing => 2],
+        1 => 2, (:a => 1) => (:b => 2))
+        @test_throws "addrollingcolumns windows must be" addrollingcolumns(bad, Sum(:v))
+    end
+    src = readtable(DataFrame(time = 1:3, v = 1:3))
+    rolled(w) = DataFrame(load(Context(0, 10), src |> addrollingcolumns(w, Sum(:v))))
+    for w in ("w" => 1, :w => 1, ["w" => 1], Pair{Any,Any}[:w=>1], Dict(:w => 1))
+        @test rolled(w) == rolled((w = 1,))
+    end
+
+    for bad in (1 => 2, [1 => 2], [nothing => 2])
+        @test_throws "invalid fillmissing spec of type" fillmissing(bad)
+    end
+
+    # Never made into names, as `Symbol(1)` or `Symbol(nothing)` would be.
+    for bad in (nothing, missing, 1, 'x', r"x", ci, [:x, 1], [:x, nothing], [[:x]],
+        :x => :z, Dict(:x => 1))
+        @test_throws "LinearRegression predictors must be column names or" LinearRegression(
+            bad, :y)
+    end
+    @test LinearRegression(["x", :z], :y) == LinearRegression((:x, :z), :y)
+end

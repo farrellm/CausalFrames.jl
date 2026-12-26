@@ -6,14 +6,21 @@
 
 # --- shared plumbing -------------------------------------------------------
 
-tosummarizers(@nospecialize(s::Summarizer)) = Summarizer[s]
-function tosummarizers(@nospecialize(ss))
+tosummarizers(@nospecialize(s::Summarizer), ::String = "summarize") = Summarizer[s]
+function tosummarizers(@nospecialize(ss), op::String = "summarize")
+    iscollection(ss) || summarizererror(ss, op)
     out = Summarizer[]
     for s in ss
+        s isa Summarizer || summarizererror(s, op)
         push!(out, s)
     end
     return out
 end
+
+summarizererror(@nospecialize(x), op::String) = throw(
+    ArgumentError("invalid $op summarizer of type $(typeof(x)): expected a \
+        Summarizer, such as `Sum(:x)`, or a collection of those"),
+)
 
 # `op` names the transform in errors, which show the whole key.
 tokeycolumns(::Nothing, ::String) = Symbol[]
@@ -933,7 +940,7 @@ end
 function summaryspec(@nospecialize(summarizers), @nospecialize(key), op::String;
     @nospecialize(keyset = nothing), grid::Bool = false)
     keycols = keycolumns(key, op)
-    protos, requested, terms = prototypes(tosummarizers(summarizers), keycols, op)
+    protos, requested, terms = prototypes(tosummarizers(summarizers, op), keycols, op)
     keyed = !isempty(keycols)
     keynames = Val(Tuple(keycols))
     ks = tokeyset(keyset, keycols, op)   # a keyless `keyset` is an error

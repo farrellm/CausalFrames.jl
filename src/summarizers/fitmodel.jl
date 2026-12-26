@@ -65,15 +65,21 @@ function checkedfitmodel(model, predictors, response::Symbol, name::Symbol,
             "$op model must be an MLJ model, got a $(typeof(model))" : MLJHINT,
         ),
     )
-    # A lone name; a string is one name, not a collection of characters.
-    predictors isa Union{Symbol,AbstractString} && (predictors = (predictors,))
     # `applymodels` predicts from another stream, where a row term's virtual
     # column does not exist.
-    (predictors isa Pair || any(p -> p isa Pair, predictors)) && throw(
+    (
+        predictors isa Pair ||
+        (iscollection(predictors) && any(p -> p isa Pair, predictors))
+    ) && throw(
         ArgumentError(
             "$op predictors must be column names, got a row term"),
     )
-    ps = checkpredictors(Tuple(Symbol(p) for p in predictors), op)
+    names = columnnames(predictors,
+        _ -> throw(
+            ArgumentError(
+                "$op predictors must be column names, got $(repr(predictors))"),
+        ))
+    ps = checkpredictors(Tuple(names), op)
     response in ps && throw(ArgumentError(
         "$op response $(repr(response)) is also a predictor"))
     return FitModel{name,ps,response,typeof(model)}(model, Int(verbosity))

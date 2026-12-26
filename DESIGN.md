@@ -198,6 +198,9 @@ names, which must be distinct and may not include `:time`,
 since a key of `:time` would overwrite the emitted time; on the first chunk
 (`checkkeycolumns`), each key column must be present in the input. To key on
 the time, copy it into a column of its own with `addcolumns`.
+The other names and specs a constructor takes (summarizers, window and fill
+names, model predictors) are checked at construction too: a name is a `Symbol`
+or a string, and anything else is an `ArgumentError`, never turned into a name.
 
 Names are lowercase, with no camelCase and no shadowing of Base functions
 (`filter`, `empty`, `count`, `sum`, `join`).

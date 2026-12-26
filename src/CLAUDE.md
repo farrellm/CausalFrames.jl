@@ -147,7 +147,9 @@ design rationale and performance constraints behind each module.
     selector, a `key`, a `fillmissing` or `sortcycles` spec) is walked only if
     `iscollection` says so, since `applicable(iterate, x)` alone also accepts a
     `CartesianIndex`, whose `iterate` throws (issue #172). `columnnames` is the
-    walk for arguments taking only literal names (`key`, `sortcycles`)
+    walk for arguments taking only literal names (`key`, `sortcycles`,
+    `FitModel` predictors). Names are type-checked, never coerced with a bare
+    `Symbol(x)`, which makes a name of anything (`Symbol(nothing)`)
   - `lag` shifts times via the shared `shiftchunk!` and widens the context in
     `lagcontext`, mirroring `Acausal.lead`. `settime` is the per-row form of
     that shift, sharing `settimechunk!` with `Acausal.settime`; it cannot widen
