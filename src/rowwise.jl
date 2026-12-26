@@ -104,8 +104,7 @@ checkaddedrows(::AbstractVector{<:NamedTuple{N}}) where {N} = nothing
                 "addcolumns function must return a NamedTuple, got $(typeof(v))"),
         )
         names, expected = keys(v), keys(first(vals))
-        names === expected ||
-            (length(names) == length(expected) && all(in(expected), names)) ||
+        names === expected || issetequal(names, expected) ||
             throw(ArgumentError("addcolumns function must return the same \
                 columns on every row, got $expected then $names"))
     end

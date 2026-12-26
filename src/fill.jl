@@ -308,24 +308,22 @@ tofillvalues(specs::Tuple{Vararg{Pair}}) =
 function tofillvalues(specs::Tuple)
     ps = Pair[]
     for s in specs
-        if s isa Union{Pair,NamedTuple}
-            addfill!(ps, s)
-        elseif iscollection(s)
-            for x in s
-                x isa Union{Pair,NamedTuple} || fillspecerror(s)
-                addfill!(ps, x)
+        # A NamedTuple iterates its values, not its pairs, so it is one spec,
+        # never a collection: Pair values would be read as fills (issue #171).
+        items = s isa Union{Pair,NamedTuple} ? (s,) : s
+        iscollection(items) || fillspecerror(s)
+        for x in items
+            if x isa Pair
+                push!(ps, x)
+            elseif x isa NamedTuple
+                append!(ps, pairs(x))
+            else
+                fillspecerror(s)
             end
-        else
-            fillspecerror(s)
         end
     end
     return (Tuple(Symbol(first(p)) for p in ps), Tuple(last(p) for p in ps))
 end
-
-# A NamedTuple iterates its values, not its pairs, so it is never treated as a
-# collection of specs: values that are Pairs would be read as fills (issue #171).
-addfill!(ps::Vector{Pair}, p::Pair) = push!(ps, p)
-addfill!(ps::Vector{Pair}, nt::NamedTuple) = append!(ps, pairs(nt))
 
 fillspecerror(x) = throw(
     ArgumentError(

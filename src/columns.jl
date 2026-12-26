@@ -168,6 +168,21 @@ end
 iscollection(x) =
     applicable(iterate, x) && !(x isa Union{Number,Char,CartesianIndex})
 
+# The names in a lone name or a collection of them, for arguments taking only
+# literal names. `fail(x)` throws the caller's error for the offending part. A
+# string is one name, not a collection of characters.
+columnnames(name::Union{Symbol,AbstractString}, @nospecialize(fail)) =
+    Symbol[Symbol(name)]
+function columnnames(@nospecialize(names), @nospecialize(fail))
+    iscollection(names) || fail(names)
+    out = Symbol[]
+    for n in names
+        n isa Union{Symbol,AbstractString} || fail(n)
+        push!(out, Symbol(n))
+    end
+    return out
+end
+
 selectorerror(x) = throw(
     ArgumentError("invalid column selector of type $(typeof(x)): expected a \
         name, a Regex, a predicate, or a collection of those"))

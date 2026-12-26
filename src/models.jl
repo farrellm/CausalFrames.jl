@@ -213,6 +213,11 @@ end
 
 # --- addpredictions --------------------------------------------------------
 
+# `addpredictions`' internal models column, a reserved name so that no key
+# clashes with it. Fixed, not a `gensym`: it is a type parameter of the
+# summarizer, so a fresh name would recompile the fit on every call.
+const MODELCOLUMN = Symbol("#model")
+
 """
     addpredictions(clock, lookback, model, predictors, response; key = nothing,
                    name = :prediction, operation = :predict,
@@ -250,18 +255,12 @@ function addpredictions(clk::CausalPipeline, lookback, model, predictors,
     op = "addpredictions"
     keycols = keycolumns(key, op)
     checkprediction(name, operation, keycols, op)
-    # The models' column never reaches the output, so it only has to miss the
-    # key columns. Deterministic, not a `gensym`: it is a type parameter of the
-    # summarizer, so a fresh name would recompile the fit on every call.
-    column = :model
-    while column in keycols
-        column = Symbol(column, :_)
-    end
-    fitter = checkedfitmodel(model, predictors, response, column, verbosity, op)
+    fitter = checkedfitmodel(model, predictors, response, MODELCOLUMN,
+        verbosity, op)
     fits = windowtransform(clk, lookback, fitter, keycols, nothing, op)
     return function (@nospecialize(p::CausalPipeline),)
-        return p |> predicttransform(p |> fits, keycols, column, nothing, false,
-            name, operation, op)
+        return p |> predicttransform(p |> fits, keycols, MODELCOLUMN, nothing,
+            false, name, operation, op)
     end
 end
 addpredictions(p::CausalPipeline, clk::CausalPipeline, lookback, model,

@@ -59,14 +59,8 @@ sortcycles(p::CausalPipeline, @nospecialize(by); kwargs...) =
 # Eager validation: a function, a name, or a non-empty collection of names,
 # normalized to a tuple of Symbols. A mistyped `sortcycles(p)` gets a message.
 sortspec(f::Function) = f
-sortspec(name::Union{Symbol,AbstractString}) = (Symbol(name),)
 function sortspec(names)
-    iscollection(names) || sortspecerror(names)
-    cols = Symbol[]
-    for n in names
-        n isa Union{Symbol,AbstractString} || sortspecerror(n)
-        push!(cols, Symbol(n))
-    end
+    cols = columnnames(names, sortspecerror)
     isempty(cols) &&
         throw(ArgumentError("sortcycles requires at least one column name"))
     return Tuple(cols)

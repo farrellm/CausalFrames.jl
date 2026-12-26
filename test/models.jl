@@ -375,7 +375,7 @@ end
 end
 
 @testset "addpredictions arguments (issue #170)" begin
-    # A key may take the internal models column's name, and its fallback's.
+    # A key may be called :model, the default models column.
     q = DataFrame(time = 1:6, g = repeat(["a", "b"], 3), h = 1,
         x = [1.0, 2.0, 3.0, 5.0, 4.0, 1.0], y = [2.0, 1.0, 6.0, 3.0, 8.0, 9.0])
     ctx = Context(0, 10)
@@ -386,8 +386,6 @@ end
     want = predict(q, [:g, :h])
     @test any(!ismissing, want)
     @test isequal(predict(rename(q, :g => :model), [:model, :h]), want)
-    @test isequal(predict(rename(q, :g => :model, :h => :model_),
-        [:model, :model_]), want)
     @test isequal(predict(rename(q, :g => :model), :model), predict(q, :g))
 
     # Every error names addpredictions, not what it is composed of. The
